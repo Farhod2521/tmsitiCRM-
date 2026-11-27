@@ -27,9 +27,10 @@ interface Props {
   month: number;
   onClose: () => void;
   onScored: () => void;  // ball qo'yilgandan keyin ota komponentni yangilash
+  readOnly?: boolean;    // faqat ko'rish (kadr) — ball qo'yish maydonlari yashiriladi
 }
 
-export default function DeptHeadReviewModal({ headId, headName, headPosition, weeks, year, month, onClose, onScored }: Props) {
+export default function DeptHeadReviewModal({ headId, headName, headPosition, weeks, year, month, onClose, onScored, readOnly = false }: Props) {
   const [inputs, setInputs]   = useState<Record<number, string>>({});
   const [savingId, setSavingId] = useState<number | null>(null);
   const [subteam, setSubteam] = useState<SubteamRow[]>([]);
@@ -168,7 +169,11 @@ export default function DeptHeadReviewModal({ headId, headName, headPosition, we
                         </div>
                       )}
 
-                      {!isConfirmed ? (
+                      {!isConfirmed ? (readOnly ? (
+                        <span className="flex items-center gap-1 text-xs font-bold px-1" style={{ color: "#E0A400" }}>
+                          <Clock size={11}/> Tasdiqlanmagan
+                        </span>
+                      ) : (
                         <div className="flex items-center gap-1.5">
                           <input type="number" min={0} max={w.max_ball ?? 0} step={0.25}
                             placeholder={`0-${w.max_ball}`}
@@ -182,7 +187,7 @@ export default function DeptHeadReviewModal({ headId, headName, headPosition, we
                             {savingId === w.id ? <Loader2 size={13} className="animate-spin"/> : <Save size={13}/>}
                           </button>
                         </div>
-                      ) : (
+                      )) : (
                         <span className="flex items-center gap-1 text-xs font-bold px-1" style={{ color: "#00C48C" }}>
                           <CheckCircle2 size={11}/> Tasdiqlandi
                         </span>
@@ -274,14 +279,15 @@ export default function DeptHeadReviewModal({ headId, headName, headPosition, we
           employeeName={cellModal.employeeName}
           onClose={() => setCellModal(null)}
           onScored={() => { onScored(); loadSubteam(); }}
+          readOnly={readOnly}
         />
       )}
     </div>
   );
 }
 
-function WeekCellFilesModal({ week, employeeName, onClose, onScored }: {
-  week: WeekRow; employeeName: string; onClose: () => void; onScored: () => void;
+function WeekCellFilesModal({ week, employeeName, onClose, onScored, readOnly = false }: {
+  week: WeekRow; employeeName: string; onClose: () => void; onScored: () => void; readOnly?: boolean;
 }) {
   const [files, setFiles] = useState<WeeklyFile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -372,6 +378,10 @@ function WeekCellFilesModal({ week, employeeName, onClose, onScored }: {
           {confirmedAt ? (
             <span className="flex items-center gap-1 text-xs font-bold" style={{ color: "#00C48C" }}>
               <CheckCircle2 size={12}/> Tasdiqlandi — {ball} / {week.max_ball} ball
+            </span>
+          ) : readOnly ? (
+            <span className="flex items-center gap-1 text-xs font-bold" style={{ color: "#E0A400" }}>
+              <Clock size={12}/> Tasdiqlanmagan
             </span>
           ) : (
             <div className="flex items-center gap-2">

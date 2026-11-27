@@ -20,6 +20,9 @@ router = APIRouter(prefix="/reports", tags=["Haftalik hisobot"])
 
 _ADMIN_ROLES = {models.RoleEnum.superadmin, models.RoleEnum.direktor, models.RoleEnum.zamdirektor}
 _HEAD_ROLES = {models.RoleEnum.bolim_boshligi, models.RoleEnum.boshqarma_boshligi}
+# Faqat KO'RISH huquqi (haftalik hisobotlar, fayllar, oylik hisobot, XLSX) —
+# adminlar + kadrlar bo'limi. Ball qo'yish (_can_review) bunga kirmaydi.
+_REPORT_VIEW_ROLES = _ADMIN_ROLES | {models.RoleEnum.kadr}
 
 
 def _can_review(reviewer: models.Employee, target: models.Employee) -> bool:
@@ -230,7 +233,7 @@ def list_weekly_report_files(
         raise HTTPException(status_code=404, detail="Hisobot topilmadi")
     if rep.employee_id != current.id:
         target = rep.employee
-        if not target or (current.role not in _ADMIN_ROLES and not _can_review(current, target)):
+        if not target or (current.role not in _REPORT_VIEW_ROLES and not _can_review(current, target)):
             raise HTTPException(status_code=403, detail="Ruxsat yo'q")
 
     files = (
@@ -300,7 +303,7 @@ def download_weekly_report_file(
         raise HTTPException(status_code=404, detail="Hisobot topilmadi")
     if rep.employee_id != current.id:
         target = rep.employee
-        if not target or (current.role not in _ADMIN_ROLES and not _can_review(current, target)):
+        if not target or (current.role not in _REPORT_VIEW_ROLES and not _can_review(current, target)):
             raise HTTPException(status_code=403, detail="Ruxsat yo'q")
 
     if file_id == 0 and rep.file_b64:   # eski (yagona fayl) yozuv
@@ -505,8 +508,17 @@ def team_weekly_reports(
     db: Session = Depends(get_db),
     current: models.Employee = Depends(get_current_employee),
 ):
-    """Joriy foydalanuvchi tasdiqlay oladigan xodimlarning shu oydagi hisobotlari."""
-    targets = _reviewer_targets(current, db)
+    """Joriy foydalanuvchi tasdiqlay oladigan xodimlarning shu oydagi hisobotlari.
+    Kadr — direktor sahifasidagi ro'yxatni (bo'lim boshliqlari) faqat ko'radi."""
+    if current.role == models.RoleEnum.kadr:
+        targets = (
+            db.query(models.Employee)
+            .filter(models.role_filter(*_HEAD_ROLES), models.Employee.is_active == True)
+            .order_by(models.Employee.id)
+            .all()
+        )
+    else:
+        targets = _reviewer_targets(current, db)
     return _build_team_rows(targets, year, month, db)
 
 
@@ -519,8 +531,8 @@ def subteam_weekly_reports(
     current: models.Employee = Depends(get_current_employee),
 ):
     """Admin/zamdirektor uchun: berilgan bo'lim boshlig'ining o'z xodimlariga qo'ygan
-    haftalik hisobotlari (faqat ko'rish — nazorat/shaffoflik uchun)."""
-    if current.role not in _ADMIN_ROLES:
+    haftalik hisobotlari (faqat ko'rish — nazorat/shaffoflik uchun). Kadr ham ko'radi."""
+    if current.role not in _REPORT_VIEW_ROLES:
         raise HTTPException(status_code=403, detail="Ruxsat yo'q")
     head = db.query(models.Employee).filter(models.Employee.id == head_id).first()
     if not head or head.role not in _HEAD_ROLES:
@@ -586,7 +598,7 @@ def download_weekly_file(
 
     if rep.employee_id != current.id:
         target = db.query(models.Employee).filter(models.Employee.id == rep.employee_id).first()
-        if not target or (current.role not in _ADMIN_ROLES and not _can_review(current, target)):
+        if not target or (current.role not in _REPORT_VIEW_ROLES and not _can_review(current, target)):
             raise HTTPException(status_code=403, detail="Ruxsat yo'q")
 
     return {"file_name": rep.file_name, "file_b64": rep.file_b64}
@@ -755,8 +767,8 @@ def monthly_report(
     current: models.Employee = Depends(get_current_employee),
 ):
     """Bitta xodimning bir oylik to'liq hisoboti — davomat, ish vaqti tahlili,
-    haftalik hisobotlar va baholash natijalari. Faqat direktor/zamdirektor/superadmin."""
-    if current.role not in _ADMIN_ROLES:
+    haftalik hisobotlar va baholash natijalari. Direktor/zamdirektor/superadmin va kadr."""
+    if current.role not in _REPORT_VIEW_ROLES:
         raise HTTPException(status_code=403, detail="Ruxsat yo'q")
 
     emp = db.query(models.Employee).filter(models.Employee.id == employee_id).first()
@@ -1009,8 +1021,8 @@ def monthly_table(
     current: models.Employee = Depends(get_current_employee),
 ):
     """Barcha faol xodimlarning shu oydagi kunma-kun davomat jadvali (XLSX
-    ko'rish oynasi uchun) — faqat direktor/zamdirektor/superadmin."""
-    if current.role not in _ADMIN_ROLES:
+    ko'rish oynasi uchun) — direktor/zamdirektor/superadmin va kadr."""
+    if current.role not in _REPORT_VIEW_ROLES:
         raise HTTPException(status_code=403, detail="Ruxsat yo'q")
     return _build_monthly_table_data(db, year, month)
 
@@ -1033,8 +1045,8 @@ def monthly_xlsx(
     current: models.Employee = Depends(get_current_employee),
 ):
     """Barcha faol xodimlarning shu oydagi davomat jadvalini .xlsx fayl sifatida
-    yuklab beradi — faqat direktor/zamdirektor/superadmin."""
-    if current.role not in _ADMIN_ROLES:
+    yuklab beradi — direktor/zamdirektor/superadmin va kadr."""
+    if current.role not in _REPORT_VIEW_ROLES:
         raise HTTPException(status_code=403, detail="Ruxsat yo'q")
     table = _build_monthly_table_data(db, year, month)
 

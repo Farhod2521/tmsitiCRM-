@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Star, User, LogOut, X, CalendarCheck, ScrollText, Sheet } from "lucide-react";
+import { Star, User, LogOut, X, CalendarCheck, ScrollText, Sheet, FileBarChart2 } from "lucide-react";
 import LottiePlayer from "@/components/ui/LottiePlayer";
 import MobileTopBar from "@/components/layout/MobileTopBar";
 import { clearAuth } from "@/lib/auth";
@@ -13,6 +13,7 @@ const navItems = [
   { href: "/kadr/ball",    icon: Star,          label: "Ball berish" },
   { href: "/kadr/davomat", icon: CalendarCheck, label: "Davomat"     },
   { href: "/kadr/avans",   icon: Sheet,         label: "Avans table" },
+  { href: "/kadr/hisobotlar", icon: FileBarChart2, label: "Hisobotlar" },
   { href: "/kadr/arizalarim", icon: ScrollText,    label: "Mening arizalarim" },
   { href: "/kadr/profile", icon: User,          label: "Profil"      },
 ];
