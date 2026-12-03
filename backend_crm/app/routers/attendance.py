@@ -128,10 +128,30 @@ def nearest_work_location(db: Session, lat: float, lng: float) -> tuple[str, flo
 APPROVED_NOTE_STATUSES = ("kadr_tasdiqladi", "sababli")
 
 
-def excused_days(db: Session, emp_ids: list[int], date_from: str, date_to: str) -> set[tuple[int, str]]:
-    """Tasdiqlangan arizalar qamrab olgan (employee_id, "YYYY-MM-DD") juftliklari."""
+# Vaqt oralig'i bilan berilgan ariza ("obyektda" / "ruxsat", masalan 09:00—14:00):
+# shu sanadan boshlab faqat ariza oralig'i kechiriladi. Xodim oraliq tugagandan
+# keyin kelsa (14:00 gacha ruxsat, 16:52 da keldi) — 14:00 dan keyingi vaqt
+# SABABSIZ kechikish bo'lib qo'shiladi. Undan oldingi kunlar eski qoida bo'yicha
+# (tasdiqlangan ariza — butun kechikish kechiriladi).
+WINDOW_EXCUSE_SINCE = "2026-12-01"
+WINDOW_NOTE_TYPES = ("obyektda", "ruxsat")
+_NOTE_TYPE_UZ = {"obyektda": "obyektga chiqish", "ruxsat": "ruxsat"}
+
+
+class DayExcuse:
+    """Bir kun uchun tasdiqlangan arizalar: full — butun kechikish kechiriladi;
+    windows — faqat shu vaqt oraliqlari kechiriladi [("09:00", "14:00", "ruxsat"), ...]."""
+    __slots__ = ("full", "windows")
+
+    def __init__(self) -> None:
+        self.full = False
+        self.windows: list[tuple[str, str, str]] = []
+
+
+def excuse_map(db: Session, emp_ids: list[int], date_from: str, date_to: str) -> dict[tuple[int, str], DayExcuse]:
+    """(employee_id, "YYYY-MM-DD") -> shu kunni qamragan tasdiqlangan arizalar."""
     if not emp_ids:
-        return set()
+        return {}
     notes = (
         db.query(models.AttendanceNote)
         .filter(
@@ -142,17 +162,82 @@ def excused_days(db: Session, emp_ids: list[int], date_from: str, date_to: str) 
         )
         .all()
     )
-    result: set[tuple[int, str]] = set()
+    result: dict[tuple[int, str], DayExcuse] = {}
     for n in notes:
         d = datetime.strptime(max(n.date_from, date_from), "%Y-%m-%d").date()
         end = datetime.strptime(min(n.date_to, date_to), "%Y-%m-%d").date()
         while d <= end:
-            result.add((n.employee_id, d.isoformat()))
+            iso = d.isoformat()
+            ex = result.setdefault((n.employee_id, iso), DayExcuse())
+            if n.note_type in WINDOW_NOTE_TYPES and iso >= WINDOW_EXCUSE_SINCE and n.object_time_to:
+                ex.windows.append((n.object_time_from or "00:00", n.object_time_to, n.note_type))
+            else:
+                ex.full = True
             d += timedelta(days=1)
     return result
 
 
-def _to_out(rec: models.Attendance, excused: bool = False) -> schemas.AttendanceOut:
+def excused_days(db: Session, emp_ids: list[int], date_from: str, date_to: str) -> set[tuple[int, str]]:
+    """Tasdiqlangan arizalar qamrab olgan (employee_id, "YYYY-MM-DD") juftliklari."""
+    return set(excuse_map(db, emp_ids, date_from, date_to))
+
+
+def _hm_to_min(hm: str) -> int:
+    h, m = map(int, hm.split(":"))
+    return h * 60 + m
+
+
+def fmt_hm_short(total_min: int) -> str:
+    h, m = divmod(max(0, total_min), 60)
+    return f"{h}:{m:02d}"
+
+
+def late_split(ci_local: datetime, start: str | None, excuse: "DayExcuse | None") -> tuple[int, int, str | None]:
+    """Kechikishni ajratadi: (sababsiz, sababli, izoh) — daqiqalarda.
+    Ariza yo'q — hammasi sababsiz; vaqt oralig'isiz ariza — hammasi sababli;
+    vaqt oralig'i bilan (obyektda/ruxsat) — faqat oraliq ichidagi vaqt sababli,
+    qolgani sababsiz va nega qo'shilgani izohda yoziladi."""
+    total = late_minutes_for(ci_local, start)
+    if total <= 0:
+        return 0, 0, None
+    if excuse is None:
+        return total, 0, None
+    if excuse.full or not excuse.windows:
+        return 0, total, None
+
+    s = _hm_to_min(start or DEFAULT_WORK_START)
+    ci = s + int(round((ci_local - ci_local.replace(hour=s // 60, minute=s % 60, second=0, microsecond=0))
+                       .total_seconds() / 60.0))
+    # [ish boshlanishi, kelgan vaqt] ning ariza oraliqlari bilan qoplangan qismi
+    ivs = sorted((max(s, _hm_to_min(f)), min(ci, _hm_to_min(t))) for f, t, _ in excuse.windows)
+    covered, cur_a, cur_b = 0, None, None
+    for a, b in ivs:
+        if b <= a:
+            continue
+        if cur_b is None or a > cur_b:
+            if cur_b is not None:
+                covered += cur_b - cur_a
+            cur_a, cur_b = a, b
+        else:
+            cur_b = max(cur_b, b)
+    if cur_b is not None:
+        covered += cur_b - cur_a
+
+    unexcused = min(total, late_from_minutes((ci - s) - covered, ci_local.date()))
+    excused = total - unexcused
+    reason = None
+    if unexcused > 0:
+        win = ", ".join(f"{f}—{t}" for f, t, _ in sorted(excuse.windows))
+        kind = _NOTE_TYPE_UZ.get(excuse.windows[0][2], "ruxsat")
+        last_end = max(_hm_to_min(t) for _, t, _ in excuse.windows)
+        why = (f"lekin {ci_local.strftime('%H:%M')} da kelgansiz" if ci > last_end
+               else f"ish {start or DEFAULT_WORK_START} da boshlanadi, ariza qamramagan vaqt hisoblandi")
+        reason = (f"{ci_local.strftime('%d.%m.%Y')} kuni {win} oralig'iga {kind} so'ragansiz, {why} — "
+                  f"{fmt_hm_short(unexcused)} sababsiz kechikish qo'shildi")
+    return unexcused, excused, reason
+
+
+def _to_out(rec: models.Attendance, excuse: "DayExcuse | None" = None) -> schemas.AttendanceOut:
     """ORM yozuvni AttendanceOut'ga aylantiradi — kechikish va mahalliy vaqt bilan."""
     # check_in DB'da UTC+5 saqlangan (naive). Mahalliy vaqt sifatida o'qiymiz.
     ci = rec.check_in
@@ -161,7 +246,9 @@ def _to_out(rec: models.Attendance, excused: bool = False) -> schemas.Attendance
     else:
         ci_local = ci  # allaqachon UTC+5 (naive)
 
-    late = late_minutes_for(ci_local, work_start_of(rec.employee))   # imtiyoz ichida kelsa 0
+    # imtiyoz ichida kelsa 0; ariza oralig'idan keyingi vaqt — sababsiz
+    unexcused, excused, reason = late_split(ci_local, work_start_of(rec.employee), excuse)
+    late = unexcused or excused
 
     return schemas.AttendanceOut(
         id=rec.id,
@@ -173,7 +260,8 @@ def _to_out(rec: models.Attendance, excused: bool = False) -> schemas.Attendance
         distance_m=rec.distance_m,
         late_minutes=late,
         check_in_local=ci_local.strftime("%H:%M"),
-        late_excused=excused and late > 0,
+        late_excused=late > 0 and unexcused == 0,
+        late_reason=reason,
     )
 
 
@@ -255,7 +343,7 @@ def my_year_stats(
     s, e = start.isoformat(), end.isoformat()
     hol = holiday_map(db, s, e)
     codes = status_code_map(db, [current], s, e)
-    excused = excused_days(db, [current.id], s, e)
+    excuses = excuse_map(db, [current.id], s, e)
     atts = {a.date: a for a in db.query(models.Attendance).filter(
         models.Attendance.employee_id == current.id, models.Attendance.date >= s, models.Attendance.date <= e).all()}
     d = start
@@ -267,9 +355,9 @@ def my_year_stats(
             if att is not None:
                 out["kelgan"] += 1
                 ci = att.check_in.astimezone(TZ_UZ) if att.check_in.tzinfo is not None else att.check_in
-                if late_minutes_for(ci, work_start_of(current)) > 0 and (current.id, iso) not in excused:
+                if late_split(ci, work_start_of(current), excuses.get((current.id, iso)))[0] > 0:
                     out["kechikkan"] += 1
-            elif (current.id, iso) not in excused and iso != today.isoformat():
+            elif (current.id, iso) not in excuses and iso != today.isoformat():
                 out["kelmagan"] += 1
         d += timedelta(days=1)
     return out
@@ -294,8 +382,8 @@ def my_month(
         .all()
     )
     days_in_month = monthrange(year, month)[1]
-    excused = excused_days(db, [current.id], f"{prefix}01", f"{prefix}{days_in_month:02d}")
-    return [_to_out(r, (current.id, r.date) in excused) for r in recs]
+    excuses = excuse_map(db, [current.id], f"{prefix}01", f"{prefix}{days_in_month:02d}")
+    return [_to_out(r, excuses.get((current.id, r.date))) for r in recs]
 
 
 @router.get("/today", response_model=schemas.AttendanceOut | None)

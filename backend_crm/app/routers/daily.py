@@ -18,7 +18,7 @@ from .. import models
 from ..database import get_db
 from ..deps import get_current_employee
 from ..status_periods import status_code_map
-from .attendance import TZ_UZ, APPROVED_NOTE_STATUSES, late_minutes_for, work_start_of
+from .attendance import TZ_UZ, APPROVED_NOTE_STATUSES, late_minutes_for, late_split, excuse_map, work_start_of
 from .holidays import holiday_map
 
 router = APIRouter(prefix="/attendance/daily", tags=["Kunlik davomat"])
@@ -128,6 +128,7 @@ def _build(db: Session, day: str, with_avatars: bool = True) -> DailyOut:
     corrected_ids = {c.employee_id for c in db.query(models.AttendanceCorrection.employee_id)
                      .filter(models.AttendanceCorrection.date == day, applied_filter()).all()}
     holidays = holiday_map(db, day, day)
+    excuses = excuse_map(db, [e.id for e in employees], day, day)
     day_off = holidays.get(day) or ("Dam olish kuni" if d.weekday() >= 5 else None)
 
     rows: list[DailyRow] = []
@@ -142,10 +143,10 @@ def _build(db: Session, day: str, with_avatars: bool = True) -> DailyOut:
         if att is not None:
             ci = att.check_in.astimezone(TZ_UZ) if att.check_in.tzinfo is not None else att.check_in
             check_in = ci.strftime("%H:%M")
-            late = late_minutes_for(ci, work_start_of(e))
-            if late > 0 and approved:
-                holat, holat_label = "kelgan", "Kelgan"          # sababli kechikish
-            elif late > 0:
+            # Tasdiqlangan ariza vaqti kechiriladi; ariza oralig'idan keyin kelgan bo'lsa
+            # (14:00 gacha ruxsat, 16:52 da keldi) — qolgani sababsiz kechikish
+            late = late_split(ci, work_start_of(e), excuses.get((e.id, day)))[0]
+            if late > 0:
                 holat, holat_label = "kechikkan", "Kechikkan"
             else:
                 holat, holat_label = "kelgan", "Kelgan"

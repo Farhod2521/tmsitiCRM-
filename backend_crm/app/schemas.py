@@ -270,8 +270,9 @@ class AutoTabelRow(BaseModel):
     department_id: Optional[int] = None
     department_name: Optional[str] = None
     cells: dict  # {day: code}  e.g. {"1":"8","2":"X","15":"MT",...}
-    # Kelgan kunlar tafsiloti: {day: {"check_in": "12:00", "late_min": 180, "excused": true,
-    #                                 "note": {"type": "kechikish", "text": "...", "status": "sababli"} | None}}
+    # Kelgan kunlar tafsiloti: {day: {"check_in": "12:00", "late_min": 180 (sababsiz),
+    #   "excused": true (vaqt qo'shildi), "excused_min": 60, "reason": "... sababsiz kechikish qo'shildi" | None,
+    #   "note": {"type": "kechikish", "text": "...", "status": "sababli"} | None}}
     day_info: dict = {}
     worked_min: int = 0    # ishlagan vaqt: har kun 8 soat - sababsiz kechikish, daqiqada
     late_min: int = 0      # shu oydagi jami sababsiz kechikish, daqiqada
@@ -352,6 +353,7 @@ class AttendanceOut(BaseModel):
     late_minutes: int = 0          # ish boshlanish vaqtidan kechikish (daqiqa)
     check_in_local: Optional[str] = None  # "HH:MM" — UTC+5 mahalliy vaqt
     late_excused: bool = False     # kechikish uchun ariza kadr tomonidan tasdiqlangan
+    late_reason: Optional[str] = None  # ariza oralig'idan keyin kelgani uchun qo'shilgan sababsiz vaqt izohi
     model_config = {"from_attributes": True}
 
 

@@ -18,6 +18,7 @@ interface Attendance {
   late_minutes: number;          // ish boshlanishidan kechikish (daqiqa)
   check_in_local: string | null; // "HH:MM" — UTC+5 mahalliy vaqt
   late_excused?: boolean;        // kechikish arizasi kadr tomonidan tasdiqlangan
+  late_reason?: string | null;   // ariza oralig'idan keyin kelgani uchun qo'shilgan sababsiz vaqt izohi
 }
 
 type NoteType = "kechikish" | "kelmaslik" | "obyektda" | "ruxsat";
@@ -82,7 +83,8 @@ function effLate(r: Attendance): number {
 }
 
 function lateLabel(r: Attendance): string {
-  return r.late_excused ? `${r.late_minutes} daq kech · ariza tasdiqlangan` : lateText(r.late_minutes);
+  if (r.late_excused) return `${r.late_minutes} daq kech · ariza tasdiqlangan`;
+  return r.late_reason ? `${lateText(r.late_minutes)} · ${r.late_reason}` : lateText(r.late_minutes);
 }
 
 // Kechikishni matn ko'rinishida: "12 daq kech" yoki "Vaqtida"

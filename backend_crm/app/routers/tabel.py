@@ -11,7 +11,7 @@ from openpyxl.utils import get_column_letter
 from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_employee
-from .attendance import TZ_UZ, WORK_START_HOUR, WORK_START_MIN, excused_days, late_minutes_for, work_start_of, workday_minutes
+from .attendance import TZ_UZ, WORK_START_HOUR, WORK_START_MIN, excuse_map, late_split, work_start_of, workday_minutes
 from .holidays import month_holidays
 from ..status_periods import status_code_map
 
@@ -161,19 +161,21 @@ def _auto_day(emp, d: date, day: int, holidays, last_day_to_count, status_codes,
     ci_local = att.check_in.astimezone(TZ_UZ) if att.check_in.tzinfo is not None else att.check_in
     std = workday_minutes(emp)                    # 0,5 stavka — 4 soat
     code = "4" if std < STANDARD_WORKDAY_MIN else "8"
-    late = min(std, late_minutes_for(ci_local, work_start_of(emp)))   # imtiyoz ichida — 0
-    is_excused = late > 0 and (emp.id, d.isoformat()) in excused
+    # imtiyoz ichida — 0. Tasdiqlangan ariza vaqti qo'shib beriladi; vaqt oralig'i
+    # bilan so'ralgan bo'lsa (obyektda/ruxsat) — oraliqdan keyingi vaqt sababsiz.
+    unexc, exc, reason = late_split(ci_local, work_start_of(emp), excused.get((emp.id, d.isoformat())))
+    unexc = min(std, unexc)
+    exc = min(std - unexc, exc)
     info = {
         "check_in": ci_local.strftime("%H:%M"),
-        "late_min": late,
-        "excused": is_excused,
+        "late_min": unexc,          # sababsiz kechikish
+        "excused": exc > 0,         # ariza bilan vaqt qo'shilgan
+        "excused_min": exc,
+        "reason": reason,
         "note": notes.get((emp.id, d.isoformat())),
     }
-    # Sababsiz kechikish ish vaqtidan ayiriladi; kadr arizani tasdiqlasa —
-    # kechikkan vaqt qo'shib beriladi (to'liq 8 soat). Katakda har doim "8".
-    if is_excused:
-        return code, std, 0, late, info
-    return code, std - late, late, 0, info
+    # Sababsiz kechikish ish vaqtidan ayiriladi. Katakda har doim "8".
+    return code, std - unexc, unexc, exc, info
 
 
 def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOut:
@@ -210,7 +212,7 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
     att_by_emp_day: dict[int, dict] = {}
     for a in attendances:
         att_by_emp_day.setdefault(a.employee_id, {})[int(a.date[-2:])] = a
-    excused = excused_days(db, emp_ids, f"{month_prefix}01", f"{month_prefix}{days_in_month:02d}")
+    excused = excuse_map(db, emp_ids, f"{month_prefix}01", f"{month_prefix}{days_in_month:02d}")
     # Mehnat ta'tili/bolnichniy/safar — tarixdan (muddat tugagan bo'lsa ham saqlanadi)
     status_codes = status_code_map(db, employees, f"{month_prefix}01", f"{month_prefix}{days_in_month:02d}")
     notes = _notes_by_day(db, emp_ids, f"{month_prefix}01", f"{month_prefix}{days_in_month:02d}")
@@ -247,7 +249,7 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
                 if code in ("8", "4"):
                     info = {
                         "check_in": info["check_in"] if info else None,
-                        "late_min": 0, "excused": False,
+                        "late_min": 0, "excused": False, "excused_min": 0, "reason": None,
                         "note": info["note"] if info else notes.get((emp.id, d.isoformat())),
                         "override": True,
                     }
@@ -425,7 +427,7 @@ def auto_tabel_xlsx(
             cell.alignment = Alignment(horizontal="center")
             fill = fills.get(code)
             info = row.day_info.get(str(d))
-            if info and info["late_min"] > 0 and not info["excused"]:
+            if info and info["late_min"] > 0:
                 fill = late_fill if info["late_min"] <= LATE_WARN_MIN else very_late_fill
             if fill:
                 cell.fill = fill

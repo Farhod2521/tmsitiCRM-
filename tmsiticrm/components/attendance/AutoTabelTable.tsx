@@ -22,8 +22,10 @@ interface DayNote {
 interface DayInfo {
   check_in: string | null;
   override?: boolean;   // kadr qo'lda "8" qo'ygan
-  late_min: number;
-  excused: boolean;
+  late_min: number;     // sababsiz kechikish
+  excused: boolean;     // ariza bilan vaqt qo'shilgan
+  excused_min?: number; // ariza bilan qo'shilgan vaqt
+  reason?: string | null;  // ariza oralig'idan keyin kelgani uchun qo'shilgan sababsiz vaqt izohi
   note: DayNote | null;
 }
 interface AutoTabelRow {
@@ -54,14 +56,14 @@ function fmtHM(totalMin: number): string {
 }
 
 
-// Kelgan kun ("8") rangi: vaqtida — yashil, 10 daqiqagacha — sariq, undan ko'p — qizil.
-// Kadr arizani tasdiqlagan bo'lsa — yashil (ko'k nuqta bilan).
+// Kelgan kun ("8") rangi: sababsiz kechikish yo'q — yashil, 10 daqiqagacha — sariq, undan ko'p — qizil.
+// Ariza bilan vaqt qo'shilgan bo'lsa — ko'k nuqta.
 const LATE_WARN_MIN = 10;
 const LATE_CFG = { color: "#B4780C", bg: "rgba(255,189,33,0.18)" };
 const VERY_LATE_CFG = { color: "#FF5C5C", bg: "rgba(255,92,92,0.12)" };
 
 function presentCfg(info: DayInfo) {
-  if (info.excused || info.late_min <= 0) return CODE_CFG["8"];   // "4" (0,5 stavka) ham shu rangda
+  if (info.late_min <= 0) return CODE_CFG["8"];   // "4" (0,5 stavka) ham shu rangda
   return info.late_min <= LATE_WARN_MIN ? LATE_CFG : VERY_LATE_CFG;
 }
 
@@ -181,6 +183,54 @@ function BallInfoModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+// "Kechikish" jami ustiga bosilganda — qaysi kuni qancha sababsiz kechikish
+// yozilgani va nega (ariza oralig'idan keyin kelgan bo'lsa — izoh bilan).
+function LateDetailModal({ row, year, month, onClose }: { row: AutoTabelRow; year: number; month: number; onClose: () => void }) {
+  const days = Object.entries(row.day_info ?? {})
+    .map(([d, info]) => ({ day: Number(d), info }))
+    .filter(({ info }) => info.late_min > 0 || !!info.excused_min)
+    .sort((a, b) => a.day - b.day);
+  const dd = (d: number) => `${String(d).padStart(2, "0")}.${String(month).padStart(2, "0")}.${year}`;
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ background: "rgba(10,22,41,0.5)" }} onClick={onClose}>
+      <div className="w-full max-w-lg max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}
+        style={{ background: "#FFFFFF", borderRadius: 20, boxShadow: "0px 20px 60px rgba(10,22,41,0.2)" }}>
+        <div className="flex items-start justify-between gap-3 px-5 py-4" style={{ borderBottom: "1px solid #F4F9FD" }}>
+          <div>
+            <p className="font-bold text-sm" style={{ color: "#0A1629" }}>{row.full_name}</p>
+            <p className="text-xs mt-0.5" style={{ color: "#91929E" }}>
+              {MON_NAMES[month - 1]} {year} · sababsiz kechikish: <b style={{ color: "#FF8C42" }}>{fmtHM(row.late_min)}</b>
+              {!!row.excused_min && <> · ariza bilan qo&apos;shildi: <b style={{ color: "#3F8CFF" }}>{fmtHM(row.excused_min)}</b></>}
+            </p>
+          </div>
+          <button onClick={onClose} className="w-8 h-8 flex items-center justify-center flex-shrink-0" style={{ background: "#F4F9FD", borderRadius: 8 }}>
+            <X size={15} style={{ color: "#7D8592" }} />
+          </button>
+        </div>
+        <div className="overflow-y-auto px-5 py-3 flex flex-col gap-2">
+          {days.length === 0 ? (
+            <p className="text-sm py-6 text-center" style={{ color: "#91929E" }}>Kechikish yo&apos;q</p>
+          ) : days.map(({ day, info }) => (
+            <div key={day} className="px-3 py-2.5" style={{ border: "1px solid #EEF2F8", borderRadius: 12 }}>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold" style={{ color: "#0A1629" }}>{dd(day)}</span>
+                <span style={{ color: "#91929E" }}>Kelgan: <b style={{ color: "#0A1629" }}>{info.check_in ?? "—"}</b></span>
+              </div>
+              <div className="flex items-center gap-3 mt-1 text-xs">
+                {info.late_min > 0 && <span className="font-bold" style={{ color: "#FF5C5C" }}>{fmtHM(info.late_min)} sababsiz</span>}
+                {!!info.excused_min && <span className="font-bold" style={{ color: "#3F8CFF" }}>+{fmtHM(info.excused_min)} ariza bilan</span>}
+              </div>
+              {info.reason && (
+                <p className="mt-1.5 text-[11.5px] leading-snug" style={{ color: "#D93F3F" }}>{info.reason}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function weekdayOf(year: number, month: number, day: number): number {
   // 0 = Dushanba ... 6 = Yakshanba
   const js = new Date(year, month - 1, day).getDay(); // 0=Yak
@@ -197,6 +247,7 @@ export default function AutoTabelTable() {
   const [openCell, setOpenCell] = useState<OpenCell | null>(null);
   const [editRow, setEditRow] = useState<AutoTabelRow | null>(null);
   const [ballInfoOpen, setBallInfoOpen] = useState(false);
+  const [lateRow, setLateRow] = useState<AutoTabelRow | null>(null);   // kechikish jami — kunma-kun tafsilot
   // Qo'lda tuzatish — faqat kadr va superadmin (backendda ham shunday)
   const [canEdit, setCanEdit] = useState(false);
   // Kelish vaqtini tuzatish (o'tgan kunlar ham) — superadmin, zamdirektor va kadr (barcha tuzatishlar darhol kuchga kiradi)
@@ -410,7 +461,12 @@ export default function AutoTabelTable() {
                     {fmtHM(r.worked_min)}/{fmtHM(data.working_days * 480)}
                   </td>
                   <td className="text-center py-2 text-xs font-bold whitespace-nowrap" style={{ color: r.late_min > 0 ? "#FF8C42" : "#D9E3F0", background: ri % 2 ? "#FFFFFF" : "#FAFCFF" }}>
-                    {fmtHM(r.late_min)}
+                    {r.late_min > 0 || r.excused_min ? (
+                      <button onClick={e => { e.stopPropagation(); setLateRow(r); }} title="Kunlar bo'yicha tafsilot"
+                        className="font-bold underline decoration-dotted underline-offset-2 hover:opacity-80">
+                        {fmtHM(r.late_min)}
+                      </button>
+                    ) : fmtHM(r.late_min)}
                     {!!r.excused_min && (
                       <div className="text-[9px] font-semibold" style={{ color: "#3F8CFF" }}>+{fmtHM(r.excused_min)} sababli</div>
                     )}
@@ -467,6 +523,10 @@ export default function AutoTabelTable() {
 
       {ballInfoOpen && <BallInfoModal onClose={() => setBallInfoOpen(false)} />}
 
+      {lateRow && (
+        <LateDetailModal row={lateRow} year={year} month={month} onClose={() => setLateRow(null)} />
+      )}
+
       {correcting && (
         <CheckInCorrectionModal employeeId={correcting.employeeId} date={correcting.date}
           onClose={() => setCorrecting(null)} onSaved={() => load(year, month)} />
@@ -508,10 +568,20 @@ export default function AutoTabelTable() {
           <div className="mt-1 flex items-center justify-between text-xs">
             <span style={{ color: "#91929E" }}>Kechikish</span>
             <span className="font-bold" style={{ color: presentCfg(openCell.info).color }}>
-              {openCell.info.late_min > 0 ? fmtHM(openCell.info.late_min) : "Vaqtida"}
-              {openCell.info.excused && " (vaqt qo'shildi)"}
+              {openCell.info.late_min > 0 ? `${fmtHM(openCell.info.late_min)} sababsiz` : openCell.info.excused ? "Sababli" : "Vaqtida"}
             </span>
           </div>
+          {!!openCell.info.excused_min && (
+            <div className="mt-1 flex items-center justify-between text-xs">
+              <span style={{ color: "#91929E" }}>Ariza bilan qo&apos;shildi</span>
+              <span className="font-bold" style={{ color: "#3F8CFF" }}>{fmtHM(openCell.info.excused_min)}</span>
+            </div>
+          )}
+          {openCell.info.reason && (
+            <p className="mt-2 px-2.5 py-2 text-[11px] leading-snug" style={{ background: "rgba(255,92,92,0.08)", color: "#D93F3F", borderRadius: 8 }}>
+              {openCell.info.reason}
+            </p>
+          )}
           {isSuperadmin && (
             <button onClick={() => { setCorrecting({ employeeId: openCell.row.employee_id, date: dayIso(openCell.day) }); setOpenCell(null); }}
               className="w-full mt-3 py-2 text-xs font-bold text-white" style={{ background: "#6D5DD3", borderRadius: 10 }}>
