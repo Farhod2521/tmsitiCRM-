@@ -1,10 +1,12 @@
 """Davomat arizalari (AttendanceNote) tasdiqlash oqimi va Telegram xabarlari.
 
 Bosqichlar:
-  oddiy xodim yozsa:       bolim_kutilmoqda -> (bo'lim boshlig'i) -> kutilmoqda -> (kadr) -> sababli
-  bo'lim boshlig'i yozsa:  kutilmoqda dan boshlanadi (kadr -> sababli)
-  Zamdirektor bosqichi yo'q — kadr tasdiqlasa darhol "sababli" (barcha turdagi arizalar).
-  Rad etish istalgan bosqichda darhol "sababsiz" (yakuniy).
+  Kim yozmasin (oddiy xodim ham, bo'lim boshlig'i ham) — ariza to'g'ridan-to'g'ri
+  kadrga tushadi: kutilmoqda -> (kadr) -> sababli | sababsiz.
+  Bo'lim boshlig'i bosqichi yo'q: kadr qaror qilgach, oddiy xodimning bo'lim
+  boshlig'iga Telegram'da faqat MA'LUMOT uchun xabar boradi (tugmalarsiz).
+  Zamdirektor bosqichi ham yo'q — kadr tasdiqlasa darhol "sababli".
+  ("bolim_kutilmoqda" / "kadr_tasdiqladi" — faqat eski arizalarda uchraydi.)
 
 Har bosqichda ko'rib chiquvchilarga Telegram'da inline tugmali (Tasdiqlash /
 Rad etish) xabar yuboriladi. Bosqich saytda yoki botda yakunlansa — o'sha
@@ -71,14 +73,7 @@ def dept_heads(db: Session, emp: models.Employee) -> list[models.Employee]:
 
 
 def initial_status(db: Session, author: models.Employee) -> str:
-    """Bo'lim boshlig'idan boshqa har kim yozsa — avval o'z bo'limi boshlig'iga;
-    bo'lim boshlig'i yozsa (yoki bo'limida faol boshliq bo'lmasa) — to'g'ridan-to'g'ri kadrga."""
-    if author.has_role(*HEAD_ROLES):
-        return "kutilmoqda"
-    if dept_heads(db, author):
-        return "bolim_kutilmoqda"
-    log.warning("Ariza kadrga yo'naltirildi: %s (id=%s, department_id=%s) bo'limida faol bo'lim boshlig'i topilmadi",
-                author.full_name, author.id, author.department_id)
+    """Barcha arizalar to'g'ridan-to'g'ri kadrga tushadi."""
     return "kutilmoqda"
 
 
@@ -110,27 +105,22 @@ def stage_reviewers(db: Session, note: models.AttendanceNote) -> list[models.Emp
     return []
 
 
-def reroute_to_heads(db: Session) -> list[int]:
-    """Oddiy xodimning arizasi bo'lim boshlig'isiz kadrga tushib qolgan bo'lsa
-    (eski kod bilan yozilgan yoki o'sha paytda boshliq faol bo'lmagan) va hozir
-    bo'limida faol boshliq bor — ariza bo'lim boshlig'iga qaytariladi.
-    Qaytarilgan arizalar id'larini beradi (Telegram fonda: after_reroute)."""
+def reroute_to_kadr(db: Session) -> list[int]:
+    """Eski oqim bilan bo'lim boshlig'ida qolib ketgan ("bolim_kutilmoqda")
+    arizalarni kadrga o'tkazadi. O'tkazilgan arizalar id'larini beradi
+    (Telegram fonda: after_reroute)."""
     notes = (
         db.query(models.AttendanceNote)
-        .filter(models.AttendanceNote.review_status == "kutilmoqda",
-                models.AttendanceNote.bolim_by.is_(None),
-                models.AttendanceNote.reviewed_by.is_(None))
+        .filter(models.AttendanceNote.review_status == "bolim_kutilmoqda")
         .all()
     )
     moved = []
     for n in notes:
-        author = n.employee
-        if author and author.role not in HEAD_ROLES and dept_heads(db, author):
-            n.review_status = "bolim_kutilmoqda"
-            moved.append(n.id)
+        n.review_status = "kutilmoqda"
+        moved.append(n.id)
     if moved:
         db.commit()
-        log.info("Bo'lim boshlig'iga qaytarilgan arizalar: %s", moved)
+        log.info("Bo'lim boshlig'idan kadrga o'tkazilgan arizalar: %s", moved)
     return moved
 
 
@@ -308,6 +298,26 @@ def _close_stage(db: Session, note: models.AttendanceNote, stage: str, actor: mo
     db.commit()
 
 
+def _notify_heads_info(db: Session, note: models.AttendanceNote, actor: models.Employee, approved: bool) -> None:
+    """Kadr qaror qilgach — oddiy xodimning bo'lim boshlig'i(lari)ga faqat
+    ma'lumot uchun xabar (tugmalarsiz). Bo'lim boshlig'ining o'z arizasida yuborilmaydi."""
+    emp = note.employee
+    if not emp or emp.has_role(*HEAD_ROLES):
+        return
+    footer = (f"ℹ️ <i>Ma'lumot uchun</i>\n" +
+              (f"✅ <b>Kadrlar bo'limi ruxsat berdi</b> — {escape(actor.full_name)}" if approved
+               else f"❌ <b>Kadrlar bo'limi rad etdi</b> — {escape(actor.full_name)}"))
+    for head in dept_heads(db, emp):
+        if not head.telegram_id:
+            log.warning("Ariza #%s: bo'lim boshlig'i %s Telegram'ga bog'lanmagan — ma'lumot xabari yuborilmadi",
+                        note.id, head.full_name)
+            continue
+        telegram_api("sendMessage", {
+            "chat_id": head.telegram_id, "text": note_text(note, footer),
+            "parse_mode": "HTML", "disable_web_page_preview": True,
+        })
+
+
 def _notify_author(note: models.AttendanceNote) -> None:
     emp = note.employee
     if not emp or not emp.telegram_id:
@@ -330,19 +340,20 @@ def after_create(note_id: int) -> None:
 
 
 def after_reroute(note_ids: list[int]) -> None:
-    """Kadrlarga yuborilgan (endi eskirgan) xabarlarni yopib, bo'lim boshlig'iga yuboradi."""
+    """Bo'lim boshliqlariga yuborilgan (endi eskirgan) tugmali xabarlarni yopib,
+    arizani kadrlarga yuboradi."""
     with SessionLocal() as db:
         for nid in note_ids:
             note = db.get(models.AttendanceNote, nid)
-            if not note or note.review_status != "bolim_kutilmoqda":
+            if not note or note.review_status != "kutilmoqda":
                 continue
             for m in (db.query(models.AttendanceNoteTgMessage)
                       .filter(models.AttendanceNoteTgMessage.note_id == nid,
-                              models.AttendanceNoteTgMessage.stage == "kutilmoqda",
+                              models.AttendanceNoteTgMessage.stage == "bolim_kutilmoqda",
                               models.AttendanceNoteTgMessage.closed.is_(False)).all()):
                 telegram_api("editMessageText", {
                     "chat_id": m.chat_id, "message_id": m.message_id,
-                    "text": note_text(note, "↩️ <b>Avval bo'lim boshlig'i tasdiqlashi kerak</b> — ariza unga qaytarildi"),
+                    "text": note_text(note, "↪️ <b>Ariza kadrlar bo'limiga o'tkazildi</b> — endi ularning o'zi qaror qiladi"),
                     "parse_mode": "HTML", "disable_web_page_preview": True,
                 })
                 m.closed = True
@@ -361,3 +372,5 @@ def after_review(note_id: int, prev_stage: str, actor_id: int, approved: bool, s
             _notify_stage(db, note)
         else:
             _notify_author(note)
+            if prev_stage == "kutilmoqda":   # kadr qarori — bo'lim boshlig'iga ma'lumot
+                _notify_heads_info(db, note, actor, approved)

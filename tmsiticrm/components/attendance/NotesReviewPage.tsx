@@ -54,7 +54,7 @@ type ActionStatus = "kutilmoqda" | "bolim_kutilmoqda";
 
 const filtersFor = (action: ActionStatus): { key: FilterKey; label: string }[] => [
   { key: "barchasi",  label: "Barchasi" },
-  { key: "bolim_kutilmoqda", label: action === "bolim_kutilmoqda" ? "Sizda kutilmoqda" : "Bo'lim boshlig'ida" },
+  // Bo'lim boshlig'i bosqichi olib tashlangan — barcha arizalar to'g'ridan-to'g'ri kadrga tushadi
   { key: "kutilmoqda", label: action === "kutilmoqda" ? "Sizda kutilmoqda" : "Kadrda" },
   { key: "kadr_tasdiqladi", label: "Zamdirektorda" },
   { key: "sababli",   label: "Sababli" },
@@ -268,7 +268,7 @@ export default function NotesReviewPage({ actionStatus }: { actionStatus: Action
   return (
     <div>
       <Header title="Izohlar" subtitle={actionStatus === "bolim_kutilmoqda"
-        ? "Bo'limingiz xodimlarining arizalarini tasdiqlang — keyin kadrga o'tadi"
+        ? "Bo'limingiz xodimlarining arizalari — qarorni kadrlar bo'limi qiladi, natijasi Telegram'ga keladi"
         : "Xodimlarning kechikish/kelmaslik haqidagi izohlarini ko'rib chiqing"} />
 
       <div className="p-4 sm:p-6" style={{ background: "#FFFFFF", boxShadow: "0px 6px 58px rgba(196,203,214,0.103611)", borderRadius: 24 }}>

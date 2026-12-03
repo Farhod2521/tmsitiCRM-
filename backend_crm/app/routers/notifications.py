@@ -50,8 +50,8 @@ def my_notifications(
     Note = models.AttendanceNote
     # Rejalashtirilgan holatlar (sanasi kelgan ta'til va h.k.) — har daqiqalik so'rovda yangilanadi
     revert_expired_statuses(db)
-    # Bo'lim boshlig'isiz kadrga tushib qolgan arizalar — boshliqqa qaytariladi
-    moved = note_flow.reroute_to_heads(db)
+    # Eski oqimda bo'lim boshlig'ida qolib ketgan arizalar — kadrga o'tkaziladi
+    moved = note_flow.reroute_to_kadr(db)
     if moved:
         background.add_task(note_flow.after_reroute, moved)
     # ── Davomat izohlari (arizalar) ───────────────────────────────────────────

@@ -182,9 +182,9 @@ class AttendanceNote(Base):
     created_at    = Column(DateTime, default=datetime.utcnow)
 
     # Tasdiqlash bosqichlari (note_flow.py):
-    #   oddiy xodim yozsa:   "bolim_kutilmoqda" -> (bo'lim boshlig'i) -> "kutilmoqda" -> (kadr)
-    #                        -> "kadr_tasdiqladi" -> (zamdirektor) -> "sababli"
-    #   bo'lim boshlig'i yozsa: "kutilmoqda" dan boshlanadi.
+    #   barcha arizalar: "kutilmoqda" -> (kadr) -> "sababli" | "sababsiz"
+    #   kadr qaroridan keyin oddiy xodimning bo'lim boshlig'iga Telegram'da ma'lumot xabari boradi.
+    #   ("bolim_kutilmoqda", "kadr_tasdiqladi" — faqat eski arizalarda.)
     # Rad etish istalgan bosqichda darhol "sababsiz" (yakuniy) deb belgilaydi.
     review_status = Column(String(20), nullable=False, default="kutilmoqda")
     bolim_by      = Column(Integer, ForeignKey("employees.id"), nullable=True)   # bo'lim boshlig'i bosqichi

@@ -676,11 +676,11 @@ def inbox_notes(
     db:      Session = Depends(get_db),
     current: models.Employee = Depends(get_current_employee),
 ):
-    """Bo'lim boshlig'i — o'z bo'limidagi oddiy xodimlarning izohlarini;
-    kadr — bo'lim boshlig'i tasdiqlaganlaridan boshlab; direktor/zamdirektor —
+    """Bo'lim boshlig'i — o'z bo'limidagi oddiy xodimlarning izohlarini (faqat ko'rish,
+    qarorni kadr qiladi); kadr — barcha arizalarni; direktor/zamdirektor —
     kadr tasdiqlaganlaridan boshlab (navbati kelmagan ariza ko'rinmaydi);
     superadmin — barchasini ko'radi."""
-    moved = note_flow.reroute_to_heads(db)
+    moved = note_flow.reroute_to_kadr(db)
     if moved:
         background.add_task(note_flow.after_reroute, moved)
     if current.role in _BOLIM_HEAD_ROLES:
