@@ -77,6 +77,7 @@ const NOTE_STATUS: Record<string, { label: string; color: string }> = {
   bolim_kutilmoqda: { label: "Bo'lim boshlig'ida", color: "#B4780C" },
   kutilmoqda:      { label: "Kutilmoqda",      color: "#91929E" },
   kadr_tasdiqladi: { label: "Kadr tasdiqladi", color: "#3F8CFF" },
+  hujjat_kutilmoqda: { label: "Hujjat kutilmoqda", color: "#D46A1F" },
   sababli:         { label: "Sababli",         color: "#00A578" },
   sababsiz:        { label: "Sababsiz",        color: "#FF5C5C" },
 };

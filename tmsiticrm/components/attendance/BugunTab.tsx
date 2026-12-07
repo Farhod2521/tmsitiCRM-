@@ -64,7 +64,7 @@ const HOLAT_FILTERS: { key: "" | DailyRow["holat"]; label: string }[] = [
 ];
 const REVIEW_LABEL: Record<string, string> = {
   bolim_kutilmoqda: "Bo'lim boshlig'ida", kutilmoqda: "Kadrda", kadr_tasdiqladi: "Kadr tasdiqlagan",
-  sababli: "Tasdiqlangan", sababsiz: "Rad etilgan",
+  hujjat_kutilmoqda: "Hujjat kutilmoqda", sababli: "Tasdiqlangan", sababsiz: "Rad etilgan",
 };
 
 function statusCfg(status: string): PillCfg {

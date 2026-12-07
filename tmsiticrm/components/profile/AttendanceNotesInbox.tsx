@@ -7,7 +7,7 @@ import NoteFileLink from "@/components/attendance/NoteFileLink";
 import { fmtDateTimeUz } from "@/lib/datetime";
 import { getUser } from "@/lib/auth";
 
-type ReviewStatus = "bolim_kutilmoqda" | "kutilmoqda" | "kadr_tasdiqladi" | "sababli" | "sababsiz";
+type ReviewStatus = "bolim_kutilmoqda" | "kutilmoqda" | "kadr_tasdiqladi" | "hujjat_kutilmoqda" | "sababli" | "sababsiz";
 type NoteType = "kechikish" | "kelmaslik" | "obyektda" | "ruxsat";
 
 interface AttendanceNote {
@@ -40,6 +40,7 @@ const REVIEW_CFG: Record<ReviewStatus, { label: string; color: string; bg: strin
   bolim_kutilmoqda: { label: "Bo'lim boshlig'i ko'rib chiqmoqda", color: "#B4780C", bg: "rgba(255,189,33,0.15)" },
   kutilmoqda:      { label: "Kutilmoqda",                     color: "#91929E", bg: "rgba(145,146,158,0.12)" },
   kadr_tasdiqladi: { label: "Zamdirektor tasdiqlashi kutilmoqda", color: "#3F8CFF", bg: "rgba(63,140,255,0.12)" },
+  hujjat_kutilmoqda: { label: "Xodimdan hujjat kutilmoqda", color: "#D46A1F", bg: "rgba(255,140,66,0.13)" },
   sababli:         { label: "Sababli",                        color: "#00A578", bg: "rgba(0,165,120,0.12)" },
   sababsiz:        { label: "Sababsiz",                       color: "#FF5C5C", bg: "rgba(255,92,92,0.12)" },
 };
@@ -73,11 +74,14 @@ export default function AttendanceNotesInbox() {
   useEffect(() => { load(); }, [load]);
 
   async function handleReview(id: number, status: "sababli" | "sababsiz") {
+    // Rad etishda sabab majburiy (backend tekshiradi)
+    const comment = status === "sababsiz" ? window.prompt("Rad etish sababini yozing:")?.trim() : undefined;
+    if (status === "sababsiz" && !comment) return;
     setReviewingId(id);
     try {
       await apiFetch(`/attendance/notes/${id}/review`, {
         method: "POST",
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, comment }),
       });
       await load();
     } catch {

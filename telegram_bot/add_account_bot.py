@@ -364,6 +364,26 @@ async def attendance_note_decision(update: Update, context: ContextTypes.DEFAULT
     except (ValueError, AttributeError):
         await q.answer("Noto'g'ri tugma", show_alert=True)
         return
+    if action == "r":
+        # Rad etishda sabab majburiy — avval turini tanlaydi, keyin sababni yozadi
+        await q.answer()
+        await q.message.reply_text(
+            "❌ <b>Rad etish</b>\n\nTanlang:\n"
+            "• <b>Rad etish</b> — ariza darhol «Sababsiz» bo'ladi\n"
+            "• <b>Hujjat so'rash</b> — xodim asos hujjat/rasm yuklaydi, keyin qayta qaror qilasiz",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("❌ Rad etish", callback_data=f"ar:{note_id}:{stage}:r"),
+                 InlineKeyboardButton("📎 Hujjat so'rash", callback_data=f"ar:{note_id}:{stage}:d")],
+                [InlineKeyboardButton("↩️ Bekor qilish", callback_data=f"ar:{note_id}:{stage}:x")],
+            ]),
+        )
+        return
+    await _send_note_review(q, payload)
+
+
+async def _send_note_review(q, payload: dict) -> dict | None:
+    """Qarorni backendga yuboradi va callback'ga javob beradi."""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.post(f"{BACKEND_URL}/bot/attendance-notes/review", json=payload, headers=_HEADERS)
@@ -371,7 +391,7 @@ async def attendance_note_decision(update: Update, context: ContextTypes.DEFAULT
     except Exception:
         log.exception("attendance-notes/review xatosi")
         await q.answer("Server bilan bog'lanib bo'lmadi. Keyinroq urinib ko'ring.", show_alert=True)
-        return
+        return None
     if data.get("ok"):
         await q.answer(data.get("message") or "Qabul qilindi")
     else:
@@ -382,6 +402,114 @@ async def attendance_note_decision(update: Update, context: ContextTypes.DEFAULT
                 await q.edit_message_reply_markup(reply_markup=None)
             except TelegramError:
                 pass
+    return data
+
+
+async def note_reject_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """callback_data: "ar:<note_id>:<bosqich>:<r|d|x>" — rad etish turi tanlandi;
+    keyingi matnli xabar sabab sifatida olinadi (note_reason_text)."""
+    q = update.callback_query
+    try:
+        _, note_id, stage, mode = q.data.split(":")
+    except (ValueError, AttributeError):
+        await q.answer("Noto'g'ri tugma", show_alert=True)
+        return
+    await q.answer()
+    if mode == "x":
+        context.user_data.pop("note_reject", None)
+        try:
+            await q.message.delete()
+        except TelegramError:
+            await q.edit_message_text("↩️ Bekor qilindi")
+        return
+    context.user_data["note_reject"] = {"note_id": int(note_id), "stage": stage, "doc": mode == "d"}
+    await q.edit_message_text(
+        ("📎 <b>Hujjat so'rash</b>\n\n✍️ Xodimdan qanday hujjat kerakligini yozing "
+         "(masalan: <i>shifokor ko'rigi ma'lumotnomasini rasmga olib yuboring</i>):") if mode == "d"
+        else "❌ <b>Rad etish</b>\n\n✍️ Rad etish sababini yozing:",
+        parse_mode="HTML",
+    )
+
+
+async def note_reason_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Rad etish / hujjat so'rash sababi (note_reject_mode'dan keyingi matn)."""
+    pending = context.user_data.get("note_reject")
+    msg = update.effective_message
+    if not pending or msg is None or msg.chat.type != "private":
+        return
+    reason = (msg.text or "").strip()
+    if len(reason) < 3:
+        await msg.reply_text("Sababni to'liqroq yozing.")
+        return
+    context.user_data.pop("note_reject", None)
+    payload = {"telegram_id": update.effective_user.id, "note_id": pending["note_id"], "stage": pending["stage"],
+               "approve": False, "comment": reason, "request_doc": pending["doc"]}
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(f"{BACKEND_URL}/bot/attendance-notes/review", json=payload, headers=_HEADERS)
+        data = resp.json()
+    except Exception:
+        log.exception("attendance-notes/review xatosi")
+        await msg.reply_text("Server bilan bog'lanib bo'lmadi. Keyinroq urinib ko'ring.")
+        return
+    await msg.reply_text(data.get("message") or ("Qabul qilindi" if data.get("ok") else "Xatolik"))
+
+
+# ─── Xodim: kadr so'ragan asos hujjatni yuklash ──────────────────────────────
+
+PROOF_MAX = 5 * 1024 * 1024
+
+
+async def note_proof_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """callback_data: "nd:<note_id>" — "📎 Hujjat yuklash" tugmasi."""
+    q = update.callback_query
+    try:
+        note_id = int(q.data.split(":")[1])
+    except (ValueError, IndexError, AttributeError):
+        await q.answer("Noto'g'ri tugma", show_alert=True)
+        return
+    context.user_data["proof_note"] = note_id
+    await q.answer()
+    await q.message.reply_text(
+        "📎 Hujjat yoki rasmni shu chatga yuboring (5 MB gacha).\n"
+        "Izoh bo'lsa — rasm/fayl ostiga (caption) yozing."
+    )
+
+
+async def note_proof_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Xodim rasm yoki hujjat yubordi — hujjat so'ralgan arizasiga asos sifatida biriktiriladi."""
+    msg = update.effective_message
+    if msg is None or msg.chat.type != "private":
+        return
+    if msg.photo:
+        tg_file_ref, name, size = msg.photo[-1], f"rasm_{dt.datetime.now(TZ_UZ):%Y%m%d_%H%M%S}.jpg", msg.photo[-1].file_size
+    elif msg.document:
+        tg_file_ref, name, size = msg.document, msg.document.file_name or "hujjat", msg.document.file_size
+    else:
+        return
+    if size and size > PROOF_MAX:
+        await msg.reply_text("❌ Fayl hajmi 5 MB dan oshmasligi kerak.")
+        return
+    try:
+        f = await tg_file_ref.get_file()
+        raw = bytes(await f.download_as_bytearray())
+    except TelegramError:
+        log.exception("Asos faylini yuklab bo'lmadi")
+        await msg.reply_text("❌ Faylni olib bo'lmadi. Qayta yuboring.")
+        return
+    payload = {"telegram_id": update.effective_user.id, "note_id": context.user_data.get("proof_note"),
+               "file_name": name, "file_data": base64.b64encode(raw).decode(), "text": msg.caption}
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(f"{BACKEND_URL}/bot/attendance-notes/proof", json=payload, headers=_HEADERS)
+        data = resp.json()
+    except Exception:
+        log.exception("attendance-notes/proof xatosi")
+        await msg.reply_text("Server bilan bog'lanib bo'lmadi. Keyinroq urinib ko'ring.")
+        return
+    if data.get("ok"):
+        context.user_data.pop("proof_note", None)
+    await msg.reply_text(data.get("message") or ("Qabul qilindi" if data.get("ok") else "Xatolik"))
 
 
 async def correction_decision(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -531,6 +659,11 @@ def build_app() -> Application:
     )
     app.add_handler(conv)
     app.add_handler(CallbackQueryHandler(attendance_note_decision, pattern=r"^an:"))
+    app.add_handler(CallbackQueryHandler(note_reject_mode, pattern=r"^ar:"))
+    app.add_handler(CallbackQueryHandler(note_proof_button, pattern=r"^nd:"))
+    # Selfi (ro'yxatdan o'tish) suhbati yuqorida — u faol bo'lsa rasmni o'zi oladi
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & (filters.PHOTO | filters.Document.ALL), note_proof_file))
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, note_reason_text))
     app.add_handler(CallbackQueryHandler(correction_decision, pattern=r"^dc:"))
     app.add_handler(CommandHandler("keldim", keldim_help))
     app.add_handler(CallbackQueryHandler(keldim_button, pattern=r"^keldim$"))

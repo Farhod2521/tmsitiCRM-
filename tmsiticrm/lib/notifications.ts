@@ -6,7 +6,7 @@ import { apiFetch } from "@/lib/api";
 
 export interface NotificationItem {
   key: string;
-  section: "izohlar" | "hujjatlar" | "ijro" | "davomat";
+  section: "izohlar" | "hujjatlar" | "ijro" | "davomat" | "arizalarim";
   title: string;
   count: number;
   href: string;

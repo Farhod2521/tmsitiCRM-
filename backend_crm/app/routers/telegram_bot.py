@@ -130,12 +130,39 @@ def bot_review_note(data: schemas.BotNoteReviewIn, background: BackgroundTasks, 
         return schemas.BotNoteReviewOut(ok=False, message="Ariza topilmadi")
     if note.review_status != data.stage:
         return schemas.BotNoteReviewOut(ok=False, message="Bu bosqich allaqachon ko'rib chiqilgan")
+    doc = data.request_doc and not data.approve
     try:
-        prev = note_flow.apply_review(db, note, actor, data.approve)
+        prev = note_flow.apply_review(db, note, actor, data.approve, comment=data.comment, request_doc=doc)
     except note_flow.ReviewError as e:
         return schemas.BotNoteReviewOut(ok=False, message=str(e))
-    background.add_task(note_flow.after_review, note.id, prev, actor.id, data.approve, "bot")
-    return schemas.BotNoteReviewOut(ok=True, message="✅ Tasdiqlandi" if data.approve else "❌ Rad etildi")
+    background.add_task(note_flow.after_review, note.id, prev, actor.id, data.approve, "bot", doc)
+    return schemas.BotNoteReviewOut(ok=True, message="✅ Tasdiqlandi" if data.approve
+                                    else "📎 Xodimdan hujjat so'raldi" if doc else "❌ Rad etildi")
+
+
+@router.post("/attendance-notes/proof", response_model=schemas.BotNoteReviewOut)
+def bot_note_proof(data: schemas.BotNoteProofIn, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Xodim botga hujjat/rasm yubordi — kadr asos so'ragan arizasiga biriktiriladi
+    va ariza yana kadrga qaytadi. note_id bo'lmasa — hujjat so'ralgan oxirgi arizasi."""
+    from fastapi import HTTPException
+    from .attendance import _note_file
+    emp = db.query(models.Employee).filter(models.Employee.telegram_id == data.telegram_id).first()
+    if not emp:
+        return schemas.BotNoteReviewOut(ok=False, message="Telegram hisobingiz CRM'ga bog'lanmagan")
+    Note = models.AttendanceNote
+    q = db.query(Note).filter(Note.employee_id == emp.id, Note.review_status == note_flow.DOC_WAIT)
+    note = (q.filter(Note.id == data.note_id) if data.note_id else q).order_by(Note.doc_requested_at.desc()).first()
+    if not note:
+        return schemas.BotNoteReviewOut(ok=False, message="Hujjat so'ralgan arizangiz yo'q (yoki allaqachon yuklangan).")
+    try:
+        fname, ftype, fb64 = _note_file(data)
+        note_flow.submit_proof(db, note, emp, fname, ftype, fb64, data.text)
+    except HTTPException as e:
+        return schemas.BotNoteReviewOut(ok=False, message=f"❌ {e.detail}")
+    except note_flow.ReviewError as e:
+        return schemas.BotNoteReviewOut(ok=False, message=f"❌ {e}")
+    background.add_task(note_flow.after_proof, note.id)
+    return schemas.BotNoteReviewOut(ok=True, message="✅ Hujjat qabul qilindi va kadrlar bo'limiga qayta yuborildi. Natija shu yerga keladi.")
 
 
 class LiveLocationIn(BaseModel):

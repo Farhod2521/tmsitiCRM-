@@ -8,6 +8,11 @@ Bosqichlar:
   Zamdirektor bosqichi ham yo'q — kadr tasdiqlasa darhol "sababli".
   ("bolim_kutilmoqda" / "kadr_tasdiqladi" — faqat eski arizalarda uchraydi.)
 
+Rad etish: kadr sabab yozadi. "Hujjat so'rash" tanlansa ariza yakunlanmaydi —
+"hujjat_kutilmoqda" bo'ladi, xodimga (sayt + Telegram, "Hujjat yuklash" tugmasi)
+xabar boradi; xodim asos hujjat/rasm yuklagach ariza yana "kutilmoqda" bo'lib
+kadrga qaytadi (asos bilan birga) va kadr tasdiqlaydi yoki rad etadi.
+
 Har bosqichda ko'rib chiquvchilarga Telegram'da inline tugmali (Tasdiqlash /
 Rad etish) xabar yuboriladi. Bosqich saytda yoki botda yakunlansa — o'sha
 bosqichning barcha xabarlari tahrirlanadi: tugmalar olib tashlanib, kim va
@@ -28,6 +33,7 @@ R = models.RoleEnum
 HEAD_ROLES = {R.bolim_boshligi, R.boshqarma_boshligi}
 ADMIN_REVIEW_ROLES = {R.superadmin, R.direktor, R.zamdirektor}
 PENDING = ("bolim_kutilmoqda", "kutilmoqda", "kadr_tasdiqladi")
+DOC_WAIT = "hujjat_kutilmoqda"   # kadr asos hujjat so'radi — xodim yuklashi kutilmoqda
 
 _TZ_UZ = timezone(timedelta(hours=5))
 
@@ -132,14 +138,31 @@ def needs_zamdirektor(note: models.AttendanceNote) -> bool:
     return False
 
 
-def apply_review(db: Session, note: models.AttendanceNote, actor: models.Employee, approve: bool) -> str:
-    """Joriy bosqich bo'yicha qaror; commit qiladi. Avvalgi bosqichni qaytaradi."""
+def apply_review(db: Session, note: models.AttendanceNote, actor: models.Employee, approve: bool,
+                 comment: str | None = None, request_doc: bool = False) -> str:
+    """Joriy bosqich bo'yicha qaror; commit qiladi. Avvalgi bosqichni qaytaradi.
+    Rad etishda (va hujjat so'rashda) sabab majburiy. request_doc=True — rad
+    etmasdan xodimdan asos hujjat/rasm so'raladi ("hujjat_kutilmoqda")."""
+    if note.review_status == DOC_WAIT:
+        raise ReviewError("Xodimdan hujjat kutilmoqda — u yuklagach qaror qilasiz")
     if note.review_status not in PENDING:
         raise ReviewError("Bu ariza allaqachon ko'rib chiqilgan")
     if not can_review(actor, note):
         raise ReviewError("Bu bosqichda sizda ruxsat yo'q")
+    comment = (comment or "").strip() or None
+    if not approve and not comment:
+        raise ReviewError("Hujjat so'rash sababini yozing" if request_doc else "Rad etish sababini yozing")
     prev = note.review_status
     now = datetime.utcnow()
+    if request_doc and not approve:
+        note.doc_request_comment = comment
+        note.doc_requested_by, note.doc_requested_at = actor.id, now
+        note.review_status = DOC_WAIT
+        db.commit()
+        db.refresh(note)
+        return prev
+    if not approve:
+        note.review_comment = comment
     if prev == "bolim_kutilmoqda":
         note.bolim_by, note.bolim_at = actor.id, now
         note.review_status = "kutilmoqda" if approve else "sababsiz"
@@ -155,6 +178,21 @@ def apply_review(db: Session, note: models.AttendanceNote, actor: models.Employe
     db.commit()
     db.refresh(note)
     return prev
+
+
+def submit_proof(db: Session, note: models.AttendanceNote, author: models.Employee,
+                 name: str, ftype: str, b64: str, text: str | None) -> None:
+    """Xodim so'ralgan asos hujjatni yukladi — ariza yana kadrga qaytadi."""
+    if note.employee_id != author.id:
+        raise ReviewError("Bu ariza sizniki emas")
+    if note.review_status != DOC_WAIT:
+        raise ReviewError("Bu arizaga hujjat so'ralmagan yoki allaqachon yuklangan")
+    note.proof_file_name, note.proof_file_type, note.proof_file_b64 = name, ftype, b64
+    note.proof_text = (text or "").strip() or None
+    note.proof_at = datetime.utcnow()
+    note.review_status = "kutilmoqda"
+    db.commit()
+    db.refresh(note)
 
 
 # ── Telegram xabari ───────────────────────────────────────────────────────────
@@ -193,6 +231,9 @@ def _progress(note: models.AttendanceNote) -> list[str]:
         elif note.review_status == stage:
             lines.append(f"⏳ {title}: <i>kutilmoqda</i>")
             stopped = True
+        elif note.review_status == DOC_WAIT and stage == "kutilmoqda":
+            lines.append(f"📎 {title}: <i>xodimdan asos hujjat kutilmoqda</i>")
+            stopped = True
         else:
             lines.append(f"▫️ {title}")
     return lines
@@ -220,6 +261,18 @@ def note_text(note: models.AttendanceNote, footer: str = "") -> str:
         lines.append(f"💬 <i>{escape(note.text)}</i>")
     if note.note_type == "obyektda" and note.object_latitude is not None and note.object_longitude is not None:
         lines.append(f'🗺 <a href="https://www.google.com/maps?q={note.object_latitude},{note.object_longitude}">Xaritada ko\'rish</a>')
+    if note.doc_requested_by is not None:
+        who = note.doc_requester.full_name if note.doc_requester else "Kadrlar bo'limi"
+        lines += ["", f"📎 <b>Hujjat so'raldi</b> — {escape(who)} · {_hm(note.doc_requested_at)}"]
+        if note.doc_request_comment:
+            lines.append(f"💬 <i>{escape(note.doc_request_comment)}</i>")
+        if note.proof_at:
+            lines.append(f"📄 <b>Asos yuklandi</b> · {_hm(note.proof_at)}"
+                         + (f" — {escape(note.proof_file_name)}" if note.proof_file_name else ""))
+            if note.proof_text:
+                lines.append(f"💬 <i>{escape(note.proof_text)}</i>")
+    if note.review_status == "sababsiz" and note.review_comment:
+        lines += ["", f"❌ <b>Rad etish sababi:</b> <i>{escape(note.review_comment)}</i>"]
     lines += ["", "━━━━━━━━━━━━━━━", *_progress(note)]
     if footer:
         lines += ["", footer]
@@ -238,7 +291,7 @@ def _notify_stage(db: Session, note: models.AttendanceNote) -> None:
     reviewers = stage_reviewers(db, note)
     if not reviewers:
         log.warning("Ariza #%s (%s): ko'rib chiquvchi topilmadi", note.id, note.review_status)
-    file_id = None   # ariza fayli birinchi ko'rib chiquvchiga yuklanadi, qolganlarga nusxasi
+    file_id = proof_id = None   # fayllar birinchi ko'rib chiquvchiga yuklanadi, qolganlarga nusxasi
     for emp in reviewers:
         if not emp.telegram_id:
             log.warning("Ariza #%s (%s): %s Telegram'ga bog'lanmagan — xabar yuborilmadi",
@@ -270,11 +323,22 @@ def _notify_stage(db: Session, note: models.AttendanceNote) -> None:
                 file_id = file_id or file_id_of(fres)
                 if not fres:
                     log.warning("Ariza #%s: %s ga fayl yuborilmadi", note.id, emp.full_name)
+            if note.proof_file_b64:
+                import base64
+                from .telegram import telegram_send_file, file_id_of
+                pres = telegram_send_file(emp.telegram_id, note.proof_file_name or "asos",
+                                          b"" if proof_id else base64.b64decode(note.proof_file_b64),
+                                          note.proof_file_type or "application/octet-stream",
+                                          caption=f"📄 Asos hujjat — {escape(note.employee.full_name if note.employee else '')}",
+                                          reply_to=res["message_id"], file_id=proof_id)
+                proof_id = proof_id or file_id_of(pres)
+                if not pres:
+                    log.warning("Ariza #%s: %s ga asos fayli yuborilmadi", note.id, emp.full_name)
     db.commit()
 
 
 def _close_stage(db: Session, note: models.AttendanceNote, stage: str, actor: models.Employee,
-                 approved: bool, source: str) -> None:
+                 approved: bool, source: str, doc: bool = False) -> None:
     msgs = (
         db.query(models.AttendanceNoteTgMessage)
         .filter(models.AttendanceNoteTgMessage.note_id == note.id,
@@ -284,7 +348,10 @@ def _close_stage(db: Session, note: models.AttendanceNote, stage: str, actor: mo
     )
     via = "Telegram orqali" if source == "bot" else "saytda"
     for m in msgs:
-        if m.employee_id == actor.id:
+        if doc:
+            footer = ("📎 <b>Siz hujjat so'radingiz</b> — xodim yuklagach qayta yuboriladi" if m.employee_id == actor.id
+                      else f"📎 <b>Hujjat so'raldi</b> — {escape(actor.full_name)} ({via})")
+        elif m.employee_id == actor.id:
             footer = "✅ <b>Siz tasdiqladingiz</b>" if approved else "❌ <b>Siz rad etdingiz</b>"
         else:
             footer = (f"✅ <b>Tasdiqlandi</b> — {escape(actor.full_name)} ({via})" if approved
@@ -330,6 +397,23 @@ def _notify_author(note: models.AttendanceNote) -> None:
     })
 
 
+def _notify_author_doc(note: models.AttendanceNote) -> None:
+    """Kadr asos hujjat so'radi — xodimga "Hujjat yuklash" tugmali xabar."""
+    emp = note.employee
+    if not emp or not emp.telegram_id:
+        log.warning("Ariza #%s: muallif Telegram'ga bog'lanmagan — hujjat so'rovi faqat saytda", note.id)
+        return
+    footer = ("📎 <b>Arizangiz bo'yicha asos hujjat so'raldi</b>\n"
+              "Quyidagi tugmani bosing va hujjat yoki rasmni shu chatga yuboring "
+              "(izohni rasm ostiga yozishingiz mumkin).\n"
+              "Saytda: <i>Mening arizalarim → Hujjat yuklash</i>")
+    telegram_api("sendMessage", {
+        "chat_id": emp.telegram_id, "text": note_text(note, footer),
+        "parse_mode": "HTML", "disable_web_page_preview": True,
+        "reply_markup": {"inline_keyboard": [[{"text": "📎 Hujjat yuklash", "callback_data": f"nd:{note.id}"}]]},
+    })
+
+
 # ── Fon vazifalari (BackgroundTasks) — o'z sessiyasi bilan ────────────────────
 
 def after_create(note_id: int) -> None:
@@ -361,11 +445,17 @@ def after_reroute(note_ids: list[int]) -> None:
             _notify_stage(db, note)
 
 
-def after_review(note_id: int, prev_stage: str, actor_id: int, approved: bool, source: str) -> None:
+def after_review(note_id: int, prev_stage: str, actor_id: int, approved: bool, source: str,
+                 doc: bool = False) -> None:
     with SessionLocal() as db:
         note = db.get(models.AttendanceNote, note_id)
         actor = db.get(models.Employee, actor_id)
         if not note or not actor:
+            return
+        if doc:   # hujjat so'raldi — bosqich xabarlari yopiladi, xodimga so'rov
+            _close_stage(db, note, prev_stage, actor, False, source, doc=True)
+            if note.review_status == DOC_WAIT:
+                _notify_author_doc(note)
             return
         _close_stage(db, note, prev_stage, actor, approved, source)
         if note.review_status in PENDING:
@@ -374,3 +464,11 @@ def after_review(note_id: int, prev_stage: str, actor_id: int, approved: bool, s
             _notify_author(note)
             if prev_stage == "kutilmoqda":   # kadr qarori — bo'lim boshlig'iga ma'lumot
                 _notify_heads_info(db, note, actor, approved)
+
+
+def after_proof(note_id: int) -> None:
+    """Xodim asos yukladi — ariza (asos bilan) yana kadrlarga tugmali xabar bo'lib boradi."""
+    with SessionLocal() as db:
+        note = db.get(models.AttendanceNote, note_id)
+        if note and note.review_status in PENDING:
+            _notify_stage(db, note)

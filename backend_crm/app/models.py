@@ -183,6 +183,7 @@ class AttendanceNote(Base):
 
     # Tasdiqlash bosqichlari (note_flow.py):
     #   barcha arizalar: "kutilmoqda" -> (kadr) -> "sababli" | "sababsiz"
+    #                    "kutilmoqda" -> (kadr: hujjat so'radi) -> "hujjat_kutilmoqda" -> (xodim asos yukladi) -> "kutilmoqda"
     #   kadr qaroridan keyin oddiy xodimning bo'lim boshlig'iga Telegram'da ma'lumot xabari boradi.
     #   ("bolim_kutilmoqda", "kadr_tasdiqladi" — faqat eski arizalarda.)
     # Rad etish istalgan bosqichda darhol "sababsiz" (yakuniy) deb belgilaydi.
@@ -194,7 +195,22 @@ class AttendanceNote(Base):
     zamdirektor_by = Column(Integer, ForeignKey("employees.id"), nullable=True)  # zamdirektor bosqichi
     zamdirektor_at = Column(DateTime, nullable=True)
 
+    # Rad etish / hujjat so'rash (note_flow.py):
+    #   kadr "Rad etish" bosganda sabab yozadi. "Hujjat so'rash" tanlansa —
+    #   "hujjat_kutilmoqda": xodim (sayt yoki bot orqali) asos hujjat/rasm yuklaydi,
+    #   ariza yana "kutilmoqda" bo'lib kadrga qaytadi va kadr tasdiqlaydi/rad etadi.
+    review_comment   = Column(Text, nullable=True)          # yakuniy rad etish sababi
+    doc_request_comment = Column(Text, nullable=True)       # hujjat so'rash sababi ("shifokor ma'lumotnomasini yuklang")
+    doc_requested_by = Column(Integer, ForeignKey("employees.id"), nullable=True)
+    doc_requested_at = Column(DateTime, nullable=True)
+    proof_file_name  = Column(String(255), nullable=True)   # xodim yuklagan asos (≤5 MB)
+    proof_file_type  = Column(String(100), nullable=True)
+    proof_file_b64   = Column(Text, nullable=True)
+    proof_text       = Column(Text, nullable=True)
+    proof_at         = Column(DateTime, nullable=True)
+
     employee    = relationship("Employee", foreign_keys=[employee_id])
+    doc_requester = relationship("Employee", foreign_keys=[doc_requested_by])
     bolim_reviewer = relationship("Employee", foreign_keys=[bolim_by])
     reviewer    = relationship("Employee", foreign_keys=[reviewed_by])
     zamdirektor_reviewer = relationship("Employee", foreign_keys=[zamdirektor_by])

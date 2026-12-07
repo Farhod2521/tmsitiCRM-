@@ -118,7 +118,7 @@ class EmployeeFileOut(BaseModel):
 # ── Bildirishnomalar (header qo'ng'iroqchasi) ────────────────────────────────
 class NotificationItem(BaseModel):
     key:     str
-    section: str   # "izohlar" | "hujjatlar" | "ijro" | "davomat" — menyudagi son uchun
+    section: str   # "izohlar" | "hujjatlar" | "ijro" | "davomat" | "arizalarim" — menyudagi son uchun
     title:   str
     count:   int
     href:    str   # frontend sahifasi
@@ -402,16 +402,39 @@ class AttendanceNoteOut(BaseModel):
     zamdirektor_at: Optional[datetime] = None
     pending_stage: Optional[str] = None       # ariza hozir qaysi bosqichda: "Bo'lim boshlig'i" / "Kadrlar bo'limi" / "Zamdirektor"
     pending_with: Optional[str] = None        # shu bosqichda ko'rib chiquvchi(lar) F.I.Sh.
+    review_comment: Optional[str] = None      # yakuniy rad etish sababi
+    doc_request_comment: Optional[str] = None # hujjat so'rash sababi
+    doc_requested_by_nomi: Optional[str] = None
+    doc_requested_at: Optional[datetime] = None
+    proof_file_name: Optional[str] = None     # xodim yuklagan asos — /attendance/notes/{id}/proof-file
+    proof_text: Optional[str] = None
+    proof_at: Optional[datetime] = None
     model_config = {"from_attributes": True}
 
 class AttendanceNoteReviewIn(BaseModel):
-    status: Literal["sababli", "sababsiz"]
+    # "hujjat" — rad etmasdan, xodimdan asos hujjat/rasm so'rash
+    status: Literal["sababli", "sababsiz", "hujjat"]
+    comment: Optional[str] = None             # rad etish / hujjat so'rashda majburiy
+
+class AttendanceNoteProofIn(BaseModel):
+    file_name: str
+    file_data: str                            # data URL yoki base64 (≤5 MB)
+    text: Optional[str] = None
 
 class BotNoteReviewIn(BaseModel):
     telegram_id: int
     note_id: int
     stage: str          # tugma yuborilgan paytdagi bosqich (eski tugma bosilsa rad etiladi)
     approve: bool
+    comment: Optional[str] = None
+    request_doc: bool = False
+
+class BotNoteProofIn(BaseModel):
+    telegram_id: int
+    note_id: Optional[int] = None   # bo'lmasa — xodimning hujjat so'ralgan oxirgi arizasi
+    file_name: str
+    file_data: str
+    text: Optional[str] = None
 
 class BotNoteReviewOut(BaseModel):
     ok: bool

@@ -22,6 +22,8 @@ _PREFIX = {
 
 def _href(role, section: str) -> str:
     p = _PREFIX.get(role, "/xodim")
+    if section == "arizalarim":   # har bir rol bo'limida "Mening arizalarim" sahifasi bor
+        return f"{p}/arizalarim"
     if p == "/superadmin":
         return {"izohlar": "/superadmin/izohlar", "hujjatlar": "/superadmin/ichki-hujjatlar"}.get(section, "/superadmin/nazorat")
     if p == "/xodim":
@@ -67,6 +69,10 @@ def my_notifications(
     elif role in _ADMIN:
         add("izoh_admin", "izohlar", "Tasdig'ingizni kutayotgan davomat izohlari",
             db.query(Note).filter(Note.review_status == "kadr_tasdiqladi").count())
+
+    # Kadr asos hujjat so'ragan o'z arizalari — "Mening arizalarim"da yuklanadi
+    add("izoh_hujjat", "arizalarim", "Arizangizga asos hujjat yuklang",
+        db.query(Note).filter(Note.employee_id == current.id, Note.review_status == note_flow.DOC_WAIT).count())
 
     # ── Davomat tuzatishlari (kadr/superadmin to'g'rilagan kelish vaqtlari) ─────
     if current.has_role(R.zamdirektor, R.direktor):

@@ -623,6 +623,8 @@ def _note_out(n: models.AttendanceNote) -> schemas.AttendanceNoteOut:
         out.reviewed_by_nomi = n.reviewer.full_name
     if n.zamdirektor_reviewer:
         out.zamdirektor_by_nomi = n.zamdirektor_reviewer.full_name
+    if n.doc_requester:
+        out.doc_requested_by_nomi = n.doc_requester.full_name
     return out
 
 
@@ -630,7 +632,7 @@ NOTE_FILE_MAX = 5 * 1024 * 1024
 NOTE_FILE_EXT = (".pdf", ".jpg", ".jpeg", ".png", ".heic", ".webp", ".doc", ".docx", ".xls", ".xlsx", ".txt")
 
 
-def _note_file(data: schemas.AttendanceNoteIn) -> tuple:
+def _note_file(data) -> tuple:
     """Ariza fayli: (nomi, turi, base64) yoki (None, None, None). 5 MB chegarasi."""
     import base64, binascii, mimetypes
     if not data.file_data:
@@ -649,14 +651,12 @@ def _note_file(data: schemas.AttendanceNoteIn) -> tuple:
     return name, ftype, raw
 
 
-@router.get("/notes/{note_id}/file")
-def note_file(note_id: int, db: Session = Depends(get_db), current: models.Employee = Depends(get_current_employee)):
-    """Ariza fayli — muallif, ko'rib chiquvchilar (bo'lim boshlig'i, kadr, rahbariyat) uchun."""
+def _file_response(current: models.Employee, n: models.AttendanceNote | None, name, ftype, b64):
+    """Ariza fayli / asos — muallif, ko'rib chiquvchilar (bo'lim boshlig'i, kadr, rahbariyat) uchun."""
     import base64
     from fastapi.responses import Response
     from urllib.parse import quote
-    n = db.get(models.AttendanceNote, note_id)
-    if not n or not n.file_b64:
+    if not n or not b64:
         raise HTTPException(status_code=404, detail="Fayl topilmadi")
     R = models.RoleEnum
     allowed = (current.id == n.employee_id
@@ -665,8 +665,46 @@ def note_file(note_id: int, db: Session = Depends(get_db), current: models.Emplo
                    and n.employee.department_id == current.department_id))
     if not allowed:
         raise HTTPException(status_code=403, detail="Ruxsat yo'q")
-    return Response(base64.b64decode(n.file_b64), media_type=n.file_type or "application/octet-stream",
-                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(n.file_name or 'fayl')}"})
+    return Response(base64.b64decode(b64), media_type=ftype or "application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name or 'fayl')}"})
+
+
+@router.get("/notes/{note_id}/file")
+def note_file(note_id: int, db: Session = Depends(get_db), current: models.Employee = Depends(get_current_employee)):
+    """Ariza fayli — muallif, ko'rib chiquvchilar (bo'lim boshlig'i, kadr, rahbariyat) uchun."""
+    n = db.get(models.AttendanceNote, note_id)
+    return _file_response(current, n, n and n.file_name, n and n.file_type, n and n.file_b64)
+
+
+@router.get("/notes/{note_id}/proof-file")
+def note_proof_file(note_id: int, db: Session = Depends(get_db), current: models.Employee = Depends(get_current_employee)):
+    """Kadr so'rovi bilan xodim yuklagan asos hujjat/rasm."""
+    n = db.get(models.AttendanceNote, note_id)
+    return _file_response(current, n, n and n.proof_file_name, n and n.proof_file_type, n and n.proof_file_b64)
+
+
+@router.post("/notes/{note_id}/proof", response_model=schemas.AttendanceNoteOut)
+def submit_note_proof(
+    note_id: int,
+    data:    schemas.AttendanceNoteProofIn,
+    background: BackgroundTasks,
+    db:      Session = Depends(get_db),
+    current: models.Employee = Depends(get_current_employee),
+):
+    """Kadr asos hujjat so'ragan arizaga xodim hujjat/rasm yuklaydi — ariza
+    yana kadrga qaytadi (Telegram'da ham asos bilan tugmali xabar boradi)."""
+    note = db.get(models.AttendanceNote, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Topilmadi")
+    fname, ftype, fb64 = _note_file(data)
+    if not fb64:
+        raise HTTPException(status_code=400, detail="Hujjat yoki rasm yuklang")
+    try:
+        note_flow.submit_proof(db, note, current, fname, ftype, fb64, data.text)
+    except note_flow.ReviewError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    background.add_task(note_flow.after_proof, note.id)
+    return _with_pending(db, note)
 
 
 @router.post("/notes", response_model=schemas.AttendanceNoteOut)
@@ -708,7 +746,8 @@ def create_note(
     return _with_pending(db, note)
 
 
-_STAGE_LABEL = {"bolim_kutilmoqda": "Bo'lim boshlig'i", "kutilmoqda": "Kadrlar bo'limi", "kadr_tasdiqladi": "Zamdirektor"}
+_STAGE_LABEL = {"bolim_kutilmoqda": "Bo'lim boshlig'i", "kutilmoqda": "Kadrlar bo'limi", "kadr_tasdiqladi": "Zamdirektor",
+                note_flow.DOC_WAIT: "Sizda — asos hujjat yuklang"}
 
 
 def _with_pending(db: Session, n: models.AttendanceNote) -> schemas.AttendanceNoteOut:
@@ -787,7 +826,7 @@ def inbox_notes(
         q = db.query(models.AttendanceNote).filter(models.AttendanceNote.review_status != "bolim_kutilmoqda")
     elif current.role in (models.RoleEnum.direktor, models.RoleEnum.zamdirektor):
         q = db.query(models.AttendanceNote).filter(
-            models.AttendanceNote.review_status.notin_(["bolim_kutilmoqda", "kutilmoqda"]))
+            models.AttendanceNote.review_status.notin_(["bolim_kutilmoqda", "kutilmoqda", note_flow.DOC_WAIT]))
     elif current.role == models.RoleEnum.superadmin:
         q = db.query(models.AttendanceNote)
     else:
@@ -808,17 +847,19 @@ def review_note(
     """Bosqichma-bosqich tasdiqlash (note_flow.py):
     bolim_kutilmoqda — bo'lim boshlig'i; kutilmoqda — kadr;
     kadr_tasdiqladi — zamdirektor/direktor/superadmin.
-    Rad etish istalgan bosqichda darhol "sababsiz" (yakuniy) bo'ladi.
+    Rad etish istalgan bosqichda darhol "sababsiz" (yakuniy) bo'ladi — sabab majburiy.
+    status="hujjat" — rad etmasdan xodimdan asos hujjat/rasm so'raladi.
     Telegram'dagi tugmali xabarlar ham shunga mos yangilanadi."""
     note = db.query(models.AttendanceNote).filter(models.AttendanceNote.id == note_id).first()
     if not note:
         raise HTTPException(status_code=404, detail="Topilmadi")
     approve = data.status == "sababli"
+    doc = data.status == "hujjat"
     try:
-        prev = note_flow.apply_review(db, note, current, approve)
+        prev = note_flow.apply_review(db, note, current, approve, comment=data.comment, request_doc=doc)
     except note_flow.ReviewError as e:
-        raise HTTPException(status_code=400 if note.review_status not in note_flow.PENDING else 403, detail=str(e))
-    background.add_task(note_flow.after_review, note.id, prev, current.id, approve, "sayt")
+        raise HTTPException(status_code=403 if "ruxsat" in str(e) else 400, detail=str(e))
+    background.add_task(note_flow.after_review, note.id, prev, current.id, approve, "sayt", doc)
     return _note_out(note)
 
 

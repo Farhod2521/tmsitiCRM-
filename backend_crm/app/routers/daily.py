@@ -246,7 +246,8 @@ class CorrectionInfo(BaseModel):
 _CORRECTOR_ROLES = {R.superadmin, R.kadr, R.zamdirektor}
 _NOTE_LABEL = {"kechikish": "Kechikaman", "kelmaslik": "Kelmayman", "obyektda": "Obyektda", "ruxsat": "Ruxsat so'radi"}
 _NOTE_STATUS = {"bolim_kutilmoqda": "bo'lim boshlig'ida", "kutilmoqda": "kadrda", "kadr_tasdiqladi": "zamdirektorda",
-                "sababli": "sababli", "sababsiz": "sababsiz"}
+                "sababli": "sababli", "sababsiz": "sababsiz",
+                "hujjat_kutilmoqda": "hujjat kutilmoqda"}
 
 
 def _require_superadmin(current: models.Employee) -> None:

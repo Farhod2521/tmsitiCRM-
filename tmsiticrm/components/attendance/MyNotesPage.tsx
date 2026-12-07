@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Header from "@/components/layout/Header";
 import NoteFileLink from "@/components/attendance/NoteFileLink";
+import NoteProofInfo from "@/components/attendance/NoteProofInfo";
 import { apiFetch } from "@/lib/api";
 import { fmtDateTimeUz } from "@/lib/datetime";
 import {
   AlarmClock, UserX, MapPinned, DoorOpen, Loader2, CheckCircle2, XCircle, Hourglass, Circle, Inbox, Send,
+  Upload, X as XIcon, FileQuestion, Paperclip,
 } from "lucide-react";
 
 type NoteType = "kechikish" | "kelmaslik" | "obyektda" | "ruxsat";
-type ReviewStatus = "bolim_kutilmoqda" | "kutilmoqda" | "kadr_tasdiqladi" | "sababli" | "sababsiz";
+type ReviewStatus = "bolim_kutilmoqda" | "kutilmoqda" | "kadr_tasdiqladi" | "hujjat_kutilmoqda" | "sababli" | "sababsiz";
 
 interface MyNote {
   id: number;
@@ -32,6 +34,13 @@ interface MyNote {
   zamdirektor_at: string | null;
   pending_stage: string | null;
   pending_with: string | null;
+  review_comment?: string | null;
+  doc_request_comment?: string | null;
+  doc_requested_by_nomi?: string | null;
+  doc_requested_at?: string | null;
+  proof_file_name?: string | null;
+  proof_text?: string | null;
+  proof_at?: string | null;
 }
 
 const TYPE_CFG: Record<NoteType, { label: string; icon: typeof AlarmClock; color: string; bg: string }> = {
@@ -45,12 +54,16 @@ const STATUS_CFG: Record<ReviewStatus, { label: string; color: string; bg: strin
   bolim_kutilmoqda: { label: "Bo'lim boshlig'ida", color: "#B4780C", bg: "rgba(255,189,33,0.15)" },
   kutilmoqda:       { label: "Kadrlar bo'limida",  color: "#FF8C42", bg: "rgba(255,140,66,0.13)" },
   kadr_tasdiqladi:  { label: "Zamdirektorda",      color: "#3F8CFF", bg: "rgba(63,140,255,0.12)" },
+  hujjat_kutilmoqda: { label: "Hujjat so'raldi",   color: "#D46A1F", bg: "rgba(255,140,66,0.13)" },
   sababli:          { label: "Tasdiqlandi",        color: "#00A578", bg: "rgba(0,165,120,0.12)" },
   sababsiz:         { label: "Rad etildi",         color: "#FF5C5C", bg: "rgba(255,92,92,0.12)" },
 };
 
 type Filter = "barchasi" | "jarayonda" | "sababli" | "sababsiz";
-const PENDING: ReviewStatus[] = ["bolim_kutilmoqda", "kutilmoqda", "kadr_tasdiqladi"];
+const PENDING: ReviewStatus[] = ["bolim_kutilmoqda", "kutilmoqda", "kadr_tasdiqladi", "hujjat_kutilmoqda"];
+const DOC_WAIT: ReviewStatus = "hujjat_kutilmoqda";
+const PROOF_EXT = ".pdf,.jpg,.jpeg,.png,.heic,.webp,.doc,.docx,.xls,.xlsx,.txt";
+const MAX_FILE = 5 * 1024 * 1024;
 
 function fmtDay(s: string) {
   const [y, m, d] = s.split("-");
@@ -82,6 +95,10 @@ function stepsOf(n: MyNote): Step[] {
     if (n.review_status === s.stage) {
       stopped = true;
       return { title: s.title, state: "waiting", who: n.pending_with };
+    }
+    if (n.review_status === DOC_WAIT && s.stage === "kutilmoqda") {
+      stopped = true;
+      return { title: s.title, state: "waiting", who: "sizdan asos hujjat kutilmoqda" };
     }
     return { title: s.title, state: "next" };
   });
@@ -116,8 +133,8 @@ function Steps({ n }: { n: MyNote }) {
   );
 }
 
-function NowWith({ n }: { n: MyNote }) {
-  const st = STATUS_CFG[n.review_status];
+function NowWith({ n, onUpload }: { n: MyNote; onUpload: (n: MyNote) => void }) {
+  const st = STATUS_CFG[n.review_status] ?? STATUS_CFG.kutilmoqda;
   return (
     <div>
       <span className="inline-block px-2.5 py-1 text-xs font-bold whitespace-nowrap" style={{ background: st.bg, color: st.color, borderRadius: 8 }}>
@@ -126,6 +143,92 @@ function NowWith({ n }: { n: MyNote }) {
       {PENDING.includes(n.review_status) && n.pending_with && (
         <p className="text-xs mt-1.5 font-semibold" style={{ color: "#0A1629" }}>{n.pending_with}</p>
       )}
+      {n.review_status === DOC_WAIT && (
+        <button onClick={() => onUpload(n)}
+          className="mt-2 flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white whitespace-nowrap hover:opacity-90"
+          style={{ background: "#FF8C42", borderRadius: 10 }}>
+          <Upload size={13} /> Hujjat yuklash
+        </button>
+      )}
+    </div>
+  );
+}
+
+function readAsDataUrl(f: File): Promise<string> {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result));
+    r.onerror = () => rej(new Error("Faylni o'qib bo'lmadi"));
+    r.readAsDataURL(f);
+  });
+}
+
+/** Kadr so'ragan asos hujjat/rasmni yuklash oynasi. */
+function ProofModal({ n, onClose, onDone }: { n: MyNote; onClose: () => void; onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function submit() {
+    if (!file) { setErr("Hujjat yoki rasm tanlang"); return; }
+    if (file.size > MAX_FILE) { setErr("Fayl hajmi 5 MB dan oshmasligi kerak"); return; }
+    setBusy(true); setErr(null);
+    try {
+      const file_data = await readAsDataUrl(file);
+      await apiFetch(`/attendance/notes/${n.id}/proof`, {
+        method: "POST", body: JSON.stringify({ file_name: file.name, file_data, text: text.trim() || null }),
+      });
+      window.dispatchEvent(new Event("crm:mutated"));
+      onDone();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Xatolik");
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(10,22,41,0.45)" }}
+      onClick={() => !busy && onClose()}>
+      <div className="w-full max-w-[500px] p-6 flex flex-col gap-4" style={{ background: "#FFFFFF", borderRadius: 20 }} onClick={e => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-bold" style={{ color: "#0A1629" }}>Asos hujjat yuklash</h3>
+            <p className="text-sm" style={{ color: "#7D8592" }}>{TYPE_CFG[n.note_type]?.label} · {dates(n).d}</p>
+          </div>
+          <button onClick={onClose} disabled={busy} aria-label="Yopish" className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-[#F4F9FD]">
+            <XIcon size={18} style={{ color: "#7D8592" }} />
+          </button>
+        </div>
+        <div className="px-3.5 py-2.5 text-[13px]" style={{ background: "rgba(255,140,66,0.1)", borderRadius: 12 }}>
+          <p className="flex items-center gap-1.5 font-bold" style={{ color: "#D46A1F" }}>
+            <FileQuestion size={15} /> {n.doc_requested_by_nomi || "Kadrlar bo'limi"} so&apos;radi:
+          </p>
+          <p className="mt-1" style={{ color: "#3D4557", whiteSpace: "pre-wrap" }}>{n.doc_request_comment || "—"}</p>
+        </div>
+        <label className="flex flex-col items-center justify-center gap-2 px-4 py-6 cursor-pointer text-center hover:bg-[#F8FAFF]"
+          style={{ border: "2px dashed #D0D9E8", borderRadius: 14 }}>
+          {file ? <Paperclip size={22} style={{ color: "#3F8CFF" }} /> : <Upload size={22} style={{ color: "#91929E" }} />}
+          <span className="text-sm font-bold break-all" style={{ color: file ? "#0A1629" : "#7D8592" }}>
+            {file ? file.name : "Hujjat yoki rasmni tanlang"}
+          </span>
+          <span className="text-xs" style={{ color: "#A8B0BD" }}>Rasm, PDF, Word — 5 MB gacha</span>
+          <input type="file" accept={PROOF_EXT} className="hidden" onChange={e => { setFile(e.target.files?.[0] ?? null); setErr(null); }} />
+        </label>
+        <textarea value={text} onChange={e => setText(e.target.value)} rows={3} placeholder="Izoh (ixtiyoriy)"
+          className="w-full px-3.5 py-2.5 text-sm outline-none resize-none focus:border-[#3F8CFF]"
+          style={{ border: "1.5px solid #E4EAF2", borderRadius: 12, color: "#0A1629" }} />
+        {err && <p className="text-sm font-semibold" style={{ color: "#E5484D" }}>{err}</p>}
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} disabled={busy} className="px-4 py-2.5 text-sm font-bold" style={{ background: "#F4F9FD", color: "#3D4557", borderRadius: 12 }}>
+            Bekor qilish
+          </button>
+          <button onClick={submit} disabled={busy}
+            className="flex items-center gap-1.5 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 hover:opacity-90"
+            style={{ background: "#3F8CFF", borderRadius: 12 }}>
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />} Qayta yuborish
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -153,13 +256,16 @@ export default function MyNotesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("barchasi");
+  const [uploadFor, setUploadFor] = useState<MyNote | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     apiFetch<MyNote[]>("/attendance/notes/my-list")
       .then(setNotes)
       .catch(e => setError(e instanceof Error ? e.message : "Yuklab bo'lmadi"))
       .finally(() => setLoading(false));
   }, []);
+  useEffect(() => { load(); }, [load]);
+  const docWait = notes.filter(n => n.review_status === DOC_WAIT).length;
 
   const counts = useMemo(() => ({
     barchasi: notes.length,
@@ -181,6 +287,13 @@ export default function MyNotesPage() {
   return (
     <div>
       <Header title="Mening arizalarim" subtitle="Davomat bo'yicha yozgan izoh va arizalaringiz — hozir kimda ekani bilan" />
+
+      {docWait > 0 && (
+        <div className="flex items-center gap-2.5 mb-4 px-4 py-3 text-sm" style={{ background: "rgba(255,140,66,0.12)", borderRadius: 14, color: "#B4560F" }}>
+          <FileQuestion size={18} className="flex-shrink-0" />
+          <span><b>{docWait} ta arizangizga asos hujjat so&apos;ralgan.</b> &quot;Hujjat yuklash&quot; tugmasini bosib rasm yoki hujjat yuklang — shundan keyin ariza qayta ko&apos;rib chiqiladi.</span>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2 mb-4">
         {FILTERS.map(f => (
@@ -233,9 +346,10 @@ export default function MyNotesPage() {
                         <td className="px-4 py-4" style={{ maxWidth: 280 }}>
                           <p className="text-xs" style={{ color: "#3D4557", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{n.text || "—"}</p>
                           {n.file_name && <NoteFileLink noteId={n.id} name={n.file_name} />}
+                          <NoteProofInfo n={n} />
                         </td>
                         <td className="px-4 py-4 text-xs whitespace-nowrap" style={{ color: "#7D8592" }}>{fmtDateTimeUz(n.created_at)}</td>
-                        <td className="px-4 py-4" style={{ minWidth: 160 }}><NowWith n={n} /></td>
+                        <td className="px-4 py-4" style={{ minWidth: 160 }}><NowWith n={n} onUpload={setUploadFor} /></td>
                         <td className="px-4 py-4" style={{ minWidth: 250 }}><Steps n={n} /></td>
                       </tr>
                     );
@@ -256,12 +370,13 @@ export default function MyNotesPage() {
                         <p className="text-sm font-bold mt-2" style={{ color: "#0A1629" }}>{d}</p>
                         {extra && <p className="text-xs" style={{ color: "#91929E" }}>{extra}</p>}
                       </div>
-                      <NowWith n={n} />
+                      <NowWith n={n} onUpload={setUploadFor} />
                     </div>
-                    {(n.text || n.file_name) && (
+                    {(n.text || n.file_name || n.doc_requested_at || n.review_comment) && (
                       <div>
                         {n.text && <p className="text-xs" style={{ color: "#3D4557", whiteSpace: "pre-wrap" }}>{n.text}</p>}
                         {n.file_name && <NoteFileLink noteId={n.id} name={n.file_name} />}
+                        <NoteProofInfo n={n} />
                       </div>
                     )}
                     <div className="p-3" style={{ background: "#F8FAFF", borderRadius: 12 }}><Steps n={n} /></div>
@@ -273,6 +388,8 @@ export default function MyNotesPage() {
           </>
         )}
       </div>
+
+      {uploadFor && <ProofModal n={uploadFor} onClose={() => setUploadFor(null)} onDone={() => { setUploadFor(null); load(); }} />}
     </div>
   );
 }

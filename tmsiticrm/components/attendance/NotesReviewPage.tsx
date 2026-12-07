@@ -4,14 +4,16 @@ import { Fragment, useState, useEffect, useCallback, useMemo } from "react";
 import Header from "@/components/layout/Header";
 import { apiFetch } from "@/lib/api";
 import NoteFileLink from "@/components/attendance/NoteFileLink";
+import NoteProofInfo from "@/components/attendance/NoteProofInfo";
 import { fmtDateTimeUz } from "@/lib/datetime";
 import { waitingFor } from "@/components/attendance/noteStages";
 import {
   MessageSquareWarning, AlarmClock, UserX, MapPinned, DoorOpen, Loader2, Check, X as XIcon, Clock,
   CalendarDays, MoreVertical, ChevronLeft, ChevronRight, Info, CheckCircle2, XCircle, Hourglass, MapPin,
+  FileQuestion,
 } from "lucide-react";
 
-type ReviewStatus = "bolim_kutilmoqda" | "kutilmoqda" | "kadr_tasdiqladi" | "sababli" | "sababsiz";
+type ReviewStatus = "bolim_kutilmoqda" | "kutilmoqda" | "kadr_tasdiqladi" | "hujjat_kutilmoqda" | "sababli" | "sababsiz";
 type NoteType = "kechikish" | "kelmaslik" | "obyektda" | "ruxsat";
 
 interface AttendanceNote {
@@ -38,6 +40,13 @@ interface AttendanceNote {
   reviewed_at: string | null;
   zamdirektor_by_nomi: string | null;
   zamdirektor_at: string | null;
+  review_comment?: string | null;
+  doc_request_comment?: string | null;
+  doc_requested_by_nomi?: string | null;
+  doc_requested_at?: string | null;
+  proof_file_name?: string | null;
+  proof_text?: string | null;
+  proof_at?: string | null;
 }
 
 const NOTE_TYPE_CFG: Record<NoteType, { label: string; icon: typeof AlarmClock; color: string; bg: string }> = {
@@ -47,7 +56,7 @@ const NOTE_TYPE_CFG: Record<NoteType, { label: string; icon: typeof AlarmClock; 
   ruxsat:    { label: "Ruxsat so'ragan", icon: DoorOpen,   color: "#6D5DD3", bg: "rgba(109,93,211,0.12)"  },
 };
 
-type FilterKey = "barchasi" | "bolim_kutilmoqda" | "kutilmoqda" | "kadr_tasdiqladi" | "sababli" | "sababsiz";
+type FilterKey = "barchasi" | "bolim_kutilmoqda" | "kutilmoqda" | "kadr_tasdiqladi" | "hujjat_kutilmoqda" | "sababli" | "sababsiz";
 
 // Kim ko'rib chiqadi: kadr — "kutilmoqda", bo'lim boshlig'i — "bolim_kutilmoqda"
 type ActionStatus = "kutilmoqda" | "bolim_kutilmoqda";
@@ -57,6 +66,7 @@ const filtersFor = (action: ActionStatus): { key: FilterKey; label: string }[] =
   // Bo'lim boshlig'i bosqichi olib tashlangan — barcha arizalar to'g'ridan-to'g'ri kadrga tushadi
   { key: "kutilmoqda", label: action === "kutilmoqda" ? "Sizda kutilmoqda" : "Kadrda" },
   { key: "kadr_tasdiqladi", label: "Zamdirektorda" },
+  { key: "hujjat_kutilmoqda", label: "Hujjat kutilmoqda" },
   { key: "sababli",   label: "Sababli" },
   { key: "sababsiz",  label: "Sababsiz" },
 ];
@@ -65,6 +75,7 @@ const REVIEW_CFG: Record<ReviewStatus, { label: string; color: string; bg: strin
   bolim_kutilmoqda: { label: "Bo'lim boshlig'ida",          color: "#B4780C", bg: "rgba(255,189,33,0.16)" },
   kutilmoqda:       { label: "Kutilmoqda",                  color: "#7D8592", bg: "rgba(145,146,158,0.14)" },
   kadr_tasdiqladi:  { label: "Zamdirektor tasdiqlashi kutilmoqda", color: "#2D6BE0", bg: "rgba(63,140,255,0.12)" },
+  hujjat_kutilmoqda: { label: "Hujjat kutilmoqda",          color: "#D46A1F", bg: "rgba(255,140,66,0.13)" },
   sababli:          { label: "Sababli",                     color: "#00A578", bg: "rgba(0,165,120,0.12)" },
   sababsiz:         { label: "Sababsiz",                    color: "#E5484D", bg: "rgba(255,92,92,0.12)" },
 };
@@ -110,6 +121,11 @@ function History({ n }: { n: AttendanceNote }) {
     steps.push({ who: "Bo'lim boshlig'i", name: n.bolim_by_nomi, at: n.bolim_at,
       state: n.bolim_by_nomi ? (rejected && !n.reviewed_by_nomi ? "no" : "ok") : "wait" });
   }
+  if (n.doc_requested_at) {
+    steps.push({ who: "Hujjat so'raldi", name: n.doc_requested_by_nomi, at: n.doc_requested_at, state: "ok" });
+    steps.push({ who: "Xodim asos yukladi", name: n.proof_at ? n.employee_nomi : null, at: n.proof_at,
+      state: n.proof_at ? "ok" : "wait" });
+  }
   steps.push({ who: "Kadrlar bo'limi", name: n.reviewed_by_nomi, at: n.reviewed_at,
     state: n.reviewed_by_nomi ? (rejected && !n.zamdirektor_by_nomi ? "no" : "ok") : "wait" });
   // Zamdirektor bosqichi olib tashlangan — faqat eski, zamdirektorga borgan arizalarda
@@ -152,6 +168,10 @@ export default function NotesReviewPage({ actionStatus }: { actionStatus: Action
   const [page,    setPage]    = useState(1);
   const [open,    setOpen]    = useState<number | null>(null);
   const [reviewingId, setReviewingId] = useState<number | null>(null);
+  // "Rad etish" oynasi: sabab yoziladi — yakuniy rad etish yoki xodimdan hujjat so'rash
+  const [rejectFor, setRejectFor] = useState<AttendanceNote | null>(null);
+  const [comment, setComment] = useState("");
+  const [rejectErr, setRejectErr] = useState<string | null>(null);
 
   const load = useCallback(() => {
     apiFetch<AttendanceNote[]>("/attendance/notes")
@@ -162,16 +182,32 @@ export default function NotesReviewPage({ actionStatus }: { actionStatus: Action
 
   useEffect(() => { load(); }, [load]);
 
-  async function handleReview(id: number, status: "sababli" | "sababsiz") {
+  async function handleReview(id: number, status: "sababli" | "sababsiz" | "hujjat", text?: string) {
     setReviewingId(id);
     try {
-      await apiFetch(`/attendance/notes/${id}/review`, { method: "POST", body: JSON.stringify({ status }) });
+      await apiFetch(`/attendance/notes/${id}/review`, { method: "POST", body: JSON.stringify({ status, comment: text }) });
+      setRejectFor(null);
       load();
+      window.dispatchEvent(new Event("crm:mutated"));
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Xatolik");
+      const msg = e instanceof Error ? e.message : "Xatolik";
+      if (rejectFor) setRejectErr(msg); else alert(msg);
     } finally {
       setReviewingId(null);
     }
+  }
+
+  function openReject(n: AttendanceNote) {
+    setRejectFor(n); setComment(""); setRejectErr(null);
+  }
+
+  function submitReject(status: "sababsiz" | "hujjat") {
+    if (!rejectFor) return;
+    if (comment.trim().length < 3) {
+      setRejectErr(status === "hujjat" ? "Qanday hujjat kerakligini yozing" : "Rad etish sababini yozing");
+      return;
+    }
+    handleReview(rejectFor.id, status, comment.trim());
   }
 
   const inP = useMemo(() => notes.filter(n => inPeriod(n, period)), [notes, period]);
@@ -180,6 +216,7 @@ export default function NotesReviewPage({ actionStatus }: { actionStatus: Action
     bolim_kutilmoqda: inP.filter(n => n.review_status === "bolim_kutilmoqda").length,
     kutilmoqda: inP.filter(n => n.review_status === "kutilmoqda").length,
     kadr_tasdiqladi: inP.filter(n => n.review_status === "kadr_tasdiqladi").length,
+    hujjat_kutilmoqda: inP.filter(n => n.review_status === "hujjat_kutilmoqda").length,
     sababli: inP.filter(n => n.review_status === "sababli").length,
     sababsiz: inP.filter(n => n.review_status === "sababsiz").length,
   };
@@ -208,15 +245,18 @@ export default function NotesReviewPage({ actionStatus }: { actionStatus: Action
         <p className="text-xs mt-0.5" style={{ color: "#91929E" }}>{n.object_time_from || "—"}—{n.object_time_to || "—"}</p>
       )}
       {n.file_name && <NoteFileLink noteId={n.id} name={n.file_name} />}
+      <NoteProofInfo n={n} />
     </div>
   );
   const holat = (n: AttendanceNote) => {
-    const rc = REVIEW_CFG[n.review_status];
+    const rc = REVIEW_CFG[n.review_status] ?? REVIEW_CFG.kutilmoqda;
     const wait = waitingFor(n.review_status, actionStatus);
+    const resent = n.review_status === "kutilmoqda" && !!n.proof_at;   // asos yuklanib qayta kelgan
     return (
       <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11.5px] font-bold leading-tight"
-        style={{ background: rc.bg, color: rc.color, borderRadius: 8 }} title={wait ?? rc.label}>
-        {rc.label}{n.review_status === "kadr_tasdiqladi" && <Info size={12} className="flex-shrink-0" />}
+        style={resent ? { background: "rgba(0,165,120,0.12)", color: "#00A578", borderRadius: 8 } : { background: rc.bg, color: rc.color, borderRadius: 8 }}
+        title={resent ? "Xodim asos hujjat yukladi — qaror kutilmoqda" : wait ?? rc.label}>
+        {resent ? "Asos yuklandi" : rc.label}{n.review_status === "kadr_tasdiqladi" && <Info size={12} className="flex-shrink-0" />}
       </span>
     );
   };
@@ -230,13 +270,16 @@ export default function NotesReviewPage({ actionStatus }: { actionStatus: Action
             style={{ background: "#00C48C", borderRadius: 9 }}>
             {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />} Tasdiqlash
           </button>
-          <button onClick={() => handleReview(n.id, "sababsiz")} disabled={busy}
+          <button onClick={() => openReject(n)} disabled={busy}
             className="flex items-center gap-1 px-2.5 py-2 text-xs font-bold whitespace-nowrap disabled:opacity-50 hover:bg-[#FFF5F5]"
             style={{ background: "#FFFFFF", border: "1.5px solid #FF5C5C", color: "#FF5C5C", borderRadius: 9 }}>
             <XIcon size={13} /> Rad etish
           </button>
         </div>
       );
+    }
+    if (n.review_status === "hujjat_kutilmoqda") {
+      return <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold" style={{ color: "#D46A1F" }}><FileQuestion size={13} /> Xodim hujjat yuklashi kutilmoqda</span>;
     }
     const wait = waitingFor(n.review_status, actionStatus);
     return wait
@@ -444,6 +487,58 @@ export default function NotesReviewPage({ actionStatus }: { actionStatus: Action
           </>
         )}
       </div>
+
+      {/* Rad etish oynasi — sabab yoziladi; yakuniy rad etish yoki hujjat so'rash */}
+      {rejectFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(10,22,41,0.45)" }}
+          onClick={() => reviewingId === null && setRejectFor(null)}>
+          <div className="w-full max-w-[520px] p-6 flex flex-col gap-4" style={{ background: "#FFFFFF", borderRadius: 20 }}
+            onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold" style={{ color: "#0A1629" }}>Rad etish</h3>
+                <p className="text-sm" style={{ color: "#7D8592" }}>
+                  {rejectFor.employee_nomi} · {NOTE_TYPE_CFG[rejectFor.note_type]?.label} · {rejectFor.date_from}
+                </p>
+              </div>
+              <button onClick={() => setRejectFor(null)} disabled={reviewingId !== null} aria-label="Yopish"
+                className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-[#F4F9FD]">
+                <XIcon size={18} style={{ color: "#7D8592" }} />
+              </button>
+            </div>
+            {rejectFor.text && (
+              <p className="text-[13px] px-3 py-2" style={{ background: "#F8FAFF", borderRadius: 10, color: "#3D4557", whiteSpace: "pre-wrap" }}>
+                {rejectFor.text}
+              </p>
+            )}
+            <label className="flex flex-col gap-1.5">
+              <span className="text-xs font-bold" style={{ color: "#7D8592" }}>Sababi *</span>
+              <textarea value={comment} onChange={e => { setComment(e.target.value); setRejectErr(null); }} rows={4} autoFocus
+                placeholder="Masalan: shifokor ko'rigi bo'yicha ma'lumotnoma (rasm yoki hujjat) yuklang"
+                className="w-full px-3.5 py-2.5 text-sm outline-none resize-none focus:border-[#3F8CFF]"
+                style={{ border: "1.5px solid #E4EAF2", borderRadius: 12, color: "#0A1629" }} />
+            </label>
+            <p className="text-xs leading-relaxed" style={{ color: "#91929E" }}>
+              <b style={{ color: "#D46A1F" }}>Hujjat so&apos;rash</b> — ariza yakunlanmaydi: xodimga sayt va Telegram orqali
+              xabar boradi, u hujjat/rasm yuklagach ariza asosi bilan sizga qaytadi va qayta tasdiqlaysiz yoki rad etasiz.
+              <br /><b style={{ color: "#E5484D" }}>Rad etish</b> — ariza darhol &quot;Sababsiz&quot; bo&apos;ladi.
+            </p>
+            {rejectErr && <p className="text-sm font-semibold" style={{ color: "#E5484D" }}>{rejectErr}</p>}
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <button onClick={() => submitReject("hujjat")} disabled={reviewingId !== null}
+                className="flex items-center gap-1.5 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 hover:opacity-90"
+                style={{ background: "#FF8C42", borderRadius: 12 }}>
+                {reviewingId !== null ? <Loader2 size={15} className="animate-spin" /> : <FileQuestion size={15} />} Hujjat so&apos;rash
+              </button>
+              <button onClick={() => submitReject("sababsiz")} disabled={reviewingId !== null}
+                className="flex items-center gap-1.5 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 hover:opacity-90"
+                style={{ background: "#FF5C5C", borderRadius: 12 }}>
+                {reviewingId !== null ? <Loader2 size={15} className="animate-spin" /> : <XIcon size={15} />} Rad etish
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
