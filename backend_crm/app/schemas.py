@@ -275,7 +275,8 @@ class AutoTabelRow(BaseModel):
     #   "note": {"type": "kechikish", "text": "...", "status": "sababli"} | None}}
     day_info: dict = {}
     worked_min: int = 0    # ishlagan vaqt: har kun 8 soat - sababsiz kechikish, daqiqada
-    late_min: int = 0      # shu oydagi jami sababsiz kechikish, daqiqada
+    late_min: int = 0      # shu oydagi arizasiz kechikish, daqiqada
+    note_late_min: int = 0 # ariza (ruxsat/obyektda) oralig'idan keyin kelgan vaqt — "ruxsatdan ortiq kechikish"
     excused_min: int = 0   # tasdiqlangan ariza bilan qo'shib berilgan vaqt, daqiqada
     ball: Optional[int] = None  # davomat mezoni bali (25 dan) — ishda bo'lmagan vaqtga qarab
     auto_cells: dict = {}  # kadr tuzatishisiz avtomatik hisoblangan kodlar
@@ -293,6 +294,8 @@ class AutoTabelOut(BaseModel):
     working_days: int      # shu oyning ish kunlari soni (dush-juma, bayramlarsiz)
     rows: List[AutoTabelRow]
     holidays: dict = {}    # {kun: bayram nomi}, masalan {"1": "Mustaqillik kuni"}
+    late_limit_min: int = 60        # "Arizasiz kechikish" chegarasi (0:04/1:00)
+    note_late_limit_min: int = 480  # "Ruxsatdan ortiq kechikish" chegarasi (2:54/8:00)
 
 
 # ── Turniket davomat (xlsx import) ─────────────────────────────────────────────

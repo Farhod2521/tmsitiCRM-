@@ -11,7 +11,7 @@ from openpyxl.utils import get_column_letter
 from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_employee
-from .attendance import TZ_UZ, WORK_START_HOUR, WORK_START_MIN, excuse_map, late_split, work_start_of, workday_minutes
+from .attendance import TZ_UZ, WORK_START_HOUR, WORK_START_MIN, excuse_map, fmt_hm_short, late_split, work_start_of, workday_minutes
 from .holidays import month_holidays
 from ..status_periods import status_code_map
 
@@ -111,6 +111,18 @@ DAVOMAT_MAX_BALL = 25
 _DAVOMAT_BALL_STEPS = [(60, 100), (90, 80), (120, 60), (150, 40), (180, 20)]
 
 
+# "Arizasiz kechikish" ustunidagi chegara (100% ball) — "0:04/1:00" ko'rinishida.
+LATE_LIMIT_MIN = _DAVOMAT_BALL_STEPS[0][0]
+# "Ruxsatdan ortiq kechikish": ariza (ruxsat/obyektda, vaqt oralig'i bilan) yozib,
+# oraliq tugagandan keyin kelgan vaqt (14:00 gacha ruxsat, 16:30 da keldi — 2:30).
+# Oyiga 8 soatgacha ballga ta'sir qilmaydi; undan oshgani arizasiz kechikishga qo'shilib ball hisoblanadi.
+NOTE_LATE_LIMIT_MIN = 8 * 60
+
+
+def davomat_ball_for(late_min: int, note_late_min: int) -> int:
+    return davomat_ball(late_min + max(0, note_late_min - NOTE_LATE_LIMIT_MIN))
+
+
 def davomat_ball(missed_min: int) -> int:
     for limit, pct in _DAVOMAT_BALL_STEPS:
         if missed_min <= limit:
@@ -163,12 +175,16 @@ def _auto_day(emp, d: date, day: int, holidays, last_day_to_count, status_codes,
     code = "4" if std < STANDARD_WORKDAY_MIN else "8"
     # imtiyoz ichida — 0. Tasdiqlangan ariza vaqti qo'shib beriladi; vaqt oralig'i
     # bilan so'ralgan bo'lsa (obyektda/ruxsat) — oraliqdan keyingi vaqt sababsiz.
-    unexc, exc, reason = late_split(ci_local, work_start_of(emp), excused.get((emp.id, d.isoformat())))
+    excuse = excused.get((emp.id, d.isoformat()))
+    unexc, exc, reason = late_split(ci_local, work_start_of(emp), excuse)
     unexc = min(std, unexc)
+    # Vaqt oralig'i bilan ariza (ruxsat/obyektda) bo'lgan kun — kechikish "ruxsatdan ortiq" ustuniga
+    after_note = unexc > 0 and excuse is not None and not excuse.full and bool(excuse.windows)
     exc = min(std - unexc, exc)
     info = {
         "check_in": ci_local.strftime("%H:%M"),
-        "late_min": unexc,          # sababsiz kechikish
+        "late_min": unexc,          # sababsiz kechikish (after_note bo'lsa — ruxsatdan ortiq)
+        "after_note": after_note,   # ariza yozgan, lekin ruxsat oralig'idan keyin kelgan
         "excused": exc > 0,         # ariza bilan vaqt qo'shilgan
         "excused_min": exc,
         "reason": reason,
@@ -231,6 +247,7 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
         day_info: dict[str, dict] = {}
         worked_min = 0
         late_min = 0
+        note_late_min = 0
         excused_min = 0
         auto_cells: dict[str, str] = {}
         emp_overrides = overrides.get(emp.id, {})
@@ -259,7 +276,10 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
             if info:
                 day_info[key] = info
             worked_min += worked
-            late_min += late
+            if info and info.get("after_note"):
+                note_late_min += late
+            else:
+                late_min += late
             excused_min += exc
 
         rows.append(schemas.AutoTabelRow(
@@ -273,8 +293,9 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
             overridden=sorted(int(k) for k in emp_overrides),
             worked_min=worked_min,
             late_min=late_min,
+            note_late_min=note_late_min,
             excused_min=excused_min,
-            ball=davomat_ball(late_min),
+            ball=davomat_ball_for(late_min, note_late_min),
         ))
 
     return schemas.AutoTabelOut(
@@ -282,6 +303,8 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
         working_days=working_days,
         rows=rows,
         holidays={str(k): v for k, v in holidays.items()},
+        late_limit_min=LATE_LIMIT_MIN,
+        note_late_limit_min=NOTE_LATE_LIMIT_MIN,
     )
 
 
@@ -385,13 +408,12 @@ def auto_tabel_xlsx(
     if current.role not in _AUTO_TABEL_VIEW_ROLES:
         raise HTTPException(status_code=403, detail="Ruxsat yo'q")
     data = _build_auto_tabel(db, year, month)
-    required_min = data.working_days * STANDARD_WORKDAY_MIN
 
     wb = Workbook()
     ws = wb.active
     ws.title = f"{month:02d}.{year}"[:31]
 
-    header = ["Ism familiyasi"] + [str(d) for d in range(1, data.days_in_month + 1)] + ["Jami ish soati", "Kechikkan vaqti", "Ball"]
+    header = ["Ism familiyasi"] + [str(d) for d in range(1, data.days_in_month + 1)] + ["Arizasiz kechikish", "Ruxsatdan ortiq kechikish", "Ball"]
     ws.append(header)
     for c in ws[1]:
         c.font = Font(bold=True)
@@ -414,7 +436,8 @@ def auto_tabel_xlsx(
     for row in data.rows:
         ws.append(
             [row.full_name] + [row.cells.get(str(d), "") for d in range(1, data.days_in_month + 1)]
-            + [f"{_fmt_hm(row.worked_min)}/{_fmt_hm(required_min)}", _fmt_hm(row.late_min),
+            + [f"{fmt_hm_short(row.late_min)}/{fmt_hm_short(data.late_limit_min)}",
+               f"{fmt_hm_short(row.note_late_min)}/{fmt_hm_short(data.note_late_limit_min)}",
                f"{row.ball}/{DAVOMAT_MAX_BALL}" if row.ball is not None else ""]
         )
 
@@ -438,8 +461,8 @@ def auto_tabel_xlsx(
     ws.column_dimensions["A"].width = 26
     for i in range(data.days_in_month):
         ws.column_dimensions[get_column_letter(2 + i)].width = 6
-    ws.column_dimensions[get_column_letter(2 + data.days_in_month)].width = 16
-    ws.column_dimensions[get_column_letter(3 + data.days_in_month)].width = 16
+    ws.column_dimensions[get_column_letter(2 + data.days_in_month)].width = 18
+    ws.column_dimensions[get_column_letter(3 + data.days_in_month)].width = 24
     ws.column_dimensions[get_column_letter(4 + data.days_in_month)].width = 10
     ws.freeze_panes = "B2"
 

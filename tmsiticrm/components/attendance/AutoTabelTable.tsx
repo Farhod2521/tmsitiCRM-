@@ -22,7 +22,8 @@ interface DayNote {
 interface DayInfo {
   check_in: string | null;
   override?: boolean;   // kadr qo'lda "8" qo'ygan
-  late_min: number;     // sababsiz kechikish
+  late_min: number;     // sababsiz kechikish (after_note bo'lsa — ruxsatdan ortiq)
+  after_note?: boolean; // ariza yozgan, lekin ruxsat oralig'idan keyin kelgan
   excused: boolean;     // ariza bilan vaqt qo'shilgan
   excused_min?: number; // ariza bilan qo'shilgan vaqt
   reason?: string | null;  // ariza oralig'idan keyin kelgani uchun qo'shilgan sababsiz vaqt izohi
@@ -36,7 +37,8 @@ interface AutoTabelRow {
   cells: Record<string, string>;
   day_info?: Record<string, DayInfo>;
   worked_min: number;
-  late_min: number;
+  late_min: number;        // arizasiz kechikish
+  note_late_min?: number;  // ruxsatdan ortiq kechikish (ariza oralig'idan keyin kelgan)
   excused_min?: number;
   ball?: number | null;   // davomat mezoni bali (25 dan)
   auto_cells?: Record<string, string>;
@@ -47,6 +49,8 @@ interface AutoTabelData {
   working_days: number;
   rows: AutoTabelRow[];
   holidays?: Record<string, string>;  // {kun: bayram nomi}
+  late_limit_min?: number;       // arizasiz kechikish chegarasi (1:00)
+  note_late_limit_min?: number;  // ruxsatdan ortiq kechikish chegarasi (8:00)
 }
 
 function fmtHM(totalMin: number): string {
@@ -200,7 +204,8 @@ function LateDetailModal({ row, year, month, onClose }: { row: AutoTabelRow; yea
           <div>
             <p className="font-bold text-sm" style={{ color: "#0A1629" }}>{row.full_name}</p>
             <p className="text-xs mt-0.5" style={{ color: "#91929E" }}>
-              {MON_NAMES[month - 1]} {year} · sababsiz kechikish: <b style={{ color: "#FF8C42" }}>{fmtHM(row.late_min)}</b>
+              {MON_NAMES[month - 1]} {year} · arizasiz kechikish: <b style={{ color: "#FF8C42" }}>{fmtHM(row.late_min)}</b>
+              {!!row.note_late_min && <> · ruxsatdan ortiq: <b style={{ color: "#6D5DD3" }}>{fmtHM(row.note_late_min)}</b></>}
               {!!row.excused_min && <> · ariza bilan qo&apos;shildi: <b style={{ color: "#3F8CFF" }}>{fmtHM(row.excused_min)}</b></>}
             </p>
           </div>
@@ -218,7 +223,9 @@ function LateDetailModal({ row, year, month, onClose }: { row: AutoTabelRow; yea
                 <span style={{ color: "#91929E" }}>Kelgan: <b style={{ color: "#0A1629" }}>{info.check_in ?? "—"}</b></span>
               </div>
               <div className="flex items-center gap-3 mt-1 text-xs">
-                {info.late_min > 0 && <span className="font-bold" style={{ color: "#FF5C5C" }}>{fmtHM(info.late_min)} sababsiz</span>}
+                {info.late_min > 0 && (info.after_note
+                  ? <span className="font-bold" style={{ color: "#6D5DD3" }}>{fmtHM(info.late_min)} ruxsatdan ortiq</span>
+                  : <span className="font-bold" style={{ color: "#FF5C5C" }}>{fmtHM(info.late_min)} arizasiz</span>)}
                 {!!info.excused_min && <span className="font-bold" style={{ color: "#3F8CFF" }}>+{fmtHM(info.excused_min)} ariza bilan</span>}
               </div>
               {info.reason && (
@@ -230,6 +237,24 @@ function LateDetailModal({ row, year, month, onClose }: { row: AutoTabelRow; yea
       </div>
     </div>
   );
+}
+
+/** "0:04/1:00" — limitdan oshsa qizil; bosilsa kunma-kun tafsilot. */
+function LateValue({ min, limit, color, onOpen }: { min: number; limit: number; color: string; onOpen?: () => void }) {
+  const over = min > limit;
+  const c = min <= 0 ? "#D9E3F0" : over ? "#FF5C5C" : color;
+  const value = (
+    <>
+      <span style={{ color: c }}>{fmtHM(min)}</span>
+      <span className="text-[10px] font-semibold" style={{ color: "#B8C2D6" }}>/{fmtHM(limit)}</span>
+    </>
+  );
+  return onOpen ? (
+    <button onClick={e => { e.stopPropagation(); onOpen(); }} title="Kunlar bo'yicha tafsilot"
+      className="font-bold underline decoration-dotted underline-offset-2 hover:opacity-80" style={{ textDecorationColor: c }}>
+      {value}
+    </button>
+  ) : <span>{value}</span>;
 }
 
 function weekdayOf(year: number, month: number, day: number): number {
@@ -327,6 +352,10 @@ export default function AutoTabelTable() {
   }
 
   const days = data ? Array.from({ length: data.days_in_month }, (_, i) => i + 1) : [];
+  const lateLimit = data?.late_limit_min ?? 60;
+  const noteLimit = data?.note_late_limit_min ?? 480;
+  // Ball: arizasiz kechikish + ruxsatdan ortiq kechikishning chegaradan oshgan qismi (backend bilan bir xil)
+  const ballMin = (r: AutoTabelRow) => r.late_min + Math.max(0, (r.note_late_min ?? 0) - noteLimit);
 
   return (
     <div style={{ background: "#FFFFFF", boxShadow: "0px 6px 58px rgba(196,203,214,0.103611)", borderRadius: 24 }}>
@@ -383,11 +412,13 @@ export default function AutoTabelTable() {
                     <div className="text-[8px]" style={{ color: "#B8C2D6" }}>{WEEK_DAYS[weekdayOf(year, month, d)]}</div>
                   </th>
                 ))}
-                <th className="px-3 py-2 text-center text-[10px] font-bold" style={{ minWidth: 110, background: "#FAFCFF", color: "#91929E" }}>
-                  Jami ish soati
+                <th className="px-3 py-2 text-center text-[10px] font-bold" style={{ minWidth: 96, background: "#FAFCFF", color: "#91929E" }}
+                  title={`Hech qanday ariza yozmasdan kech qolgan vaqt. ${fmtHM(lateLimit)} gacha — ball to'liq`}>
+                  Arizasiz<br />kechikish
                 </th>
-                <th className="px-3 py-2 text-center text-[10px] font-bold" style={{ minWidth: 90, background: "#FAFCFF", color: "#91929E" }}>
-                  Kechikkan vaqti
+                <th className="px-3 py-2 text-center text-[10px] font-bold" style={{ minWidth: 104, background: "#FAFCFF", color: "#91929E" }}
+                  title={`Ariza (ruxsat/obyektda) yozib, ruxsat vaqtidan keyin kelgan vaqt (masalan 14:00 gacha ruxsat, 16:30 da keldi — 2:30). Oyiga ${fmtHM(noteLimit)} gacha ballga ta'sir qilmaydi, oshgani ballda hisoblanadi`}>
+                  Ruxsatdan ortiq<br />kechikish
                 </th>
                 <th className="px-3 py-2 text-center text-[10px] font-bold" style={{ minWidth: 80, background: "#FAFCFF", color: "#91929E" }}>
                   <button onClick={() => setBallInfoOpen(true)} title="Ball qanday hisoblanadi?"
@@ -458,22 +489,18 @@ export default function AutoTabelTable() {
                       </td>
                     );
                   })}
-                  <td className="text-center py-2 text-xs font-bold whitespace-nowrap" style={{ color: "#0A1629", background: ri % 2 ? "#FFFFFF" : "#FAFCFF" }}>
-                    {fmtHM(r.worked_min)}/{fmtHM(data.working_days * 480)}
+                  <td className="text-center py-2 text-xs font-bold whitespace-nowrap" style={{ background: ri % 2 ? "#FFFFFF" : "#FAFCFF" }}>
+                    <LateValue min={r.late_min} limit={lateLimit} color="#FF8C42" onOpen={r.late_min > 0 ? () => setLateRow(r) : undefined} />
                   </td>
-                  <td className="text-center py-2 text-xs font-bold whitespace-nowrap" style={{ color: r.late_min > 0 ? "#FF8C42" : "#D9E3F0", background: ri % 2 ? "#FFFFFF" : "#FAFCFF" }}>
-                    {r.late_min > 0 || r.excused_min ? (
-                      <button onClick={e => { e.stopPropagation(); setLateRow(r); }} title="Kunlar bo'yicha tafsilot"
-                        className="font-bold underline decoration-dotted underline-offset-2 hover:opacity-80">
-                        {fmtHM(r.late_min)}
-                      </button>
-                    ) : fmtHM(r.late_min)}
+                  <td className="text-center py-2 text-xs font-bold whitespace-nowrap" style={{ background: ri % 2 ? "#FFFFFF" : "#FAFCFF" }}>
+                    <LateValue min={r.note_late_min ?? 0} limit={noteLimit} color="#6D5DD3"
+                      onOpen={(r.note_late_min ?? 0) > 0 || r.excused_min ? () => setLateRow(r) : undefined} />
                     {!!r.excused_min && (
                       <div className="text-[9px] font-semibold" style={{ color: "#3F8CFF" }}>+{fmtHM(r.excused_min)} sababli</div>
                     )}
                   </td>
                   <td className="text-center py-2 px-2 whitespace-nowrap" style={{ background: ri % 2 ? "#FFFFFF" : "#FAFCFF" }}
-                    title={`Ishda bo'lmagan vaqt: ${fmtHM(r.late_min)} — ${ballRule(r.late_min)}`}>
+                    title={`Ballda hisoblangan vaqt: ${fmtHM(ballMin(r))} — ${ballRule(ballMin(r))}`}>
                     {r.ball != null && (
                       <span className="inline-flex items-baseline gap-0.5 px-2 py-0.5 text-xs font-bold"
                         style={{ color: ballColor(r.ball).color, background: ballColor(r.ball).bg, borderRadius: 6 }}>
