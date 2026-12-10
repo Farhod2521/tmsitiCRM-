@@ -19,7 +19,7 @@ from ..database import get_db
 from ..deps import get_current_employee
 from ..status_periods import status_code_map
 from .attendance import TZ_UZ, APPROVED_NOTE_STATUSES, late_minutes_for, late_split, excuse_map, work_start_of
-from .holidays import holiday_map
+from .holidays import holiday_map, workday_set, is_weekend
 
 router = APIRouter(prefix="/attendance/daily", tags=["Kunlik davomat"])
 
@@ -129,7 +129,7 @@ def _build(db: Session, day: str, with_avatars: bool = True) -> DailyOut:
                      .filter(models.AttendanceCorrection.date == day, applied_filter()).all()}
     holidays = holiday_map(db, day, day)
     excuses = excuse_map(db, [e.id for e in employees], day, day)
-    day_off = holidays.get(day) or ("Dam olish kuni" if d.weekday() >= 5 else None)
+    day_off = holidays.get(day) or ("Dam olish kuni" if is_weekend(d, workday_set(db, day, day)) else None)
 
     rows: list[DailyRow] = []
     now_local = datetime.now(TZ_UZ)

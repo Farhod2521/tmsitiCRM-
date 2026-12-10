@@ -328,7 +328,7 @@ def my_year_stats(
     """KPI sahifasi "Umumiy statistika": yil boshidan bugungacha ish kunlari,
     ishga kelgan, kechikkan (sababsiz) va kelmagan kunlar. Bayram va dam olish
     kunlari, ta'til/bolnichniy/safar kunlari ish kuni hisoblanmaydi."""
-    from .holidays import holiday_map
+    from .holidays import holiday_map, workday_set, is_weekend
     from ..status_periods import status_code_map
     today = datetime.now(TZ_UZ).date()
     start, end = date_cls(year, 1, 1), min(date_cls(year, 12, 31), today)
@@ -342,6 +342,7 @@ def my_year_stats(
         return out
     s, e = start.isoformat(), end.isoformat()
     hol = holiday_map(db, s, e)
+    wdays = workday_set(db, s, e)
     codes = status_code_map(db, [current], s, e)
     excuses = excuse_map(db, [current.id], s, e)
     atts = {a.date: a for a in db.query(models.Attendance).filter(
@@ -349,7 +350,7 @@ def my_year_stats(
     d = start
     while d <= end:
         iso = d.isoformat()
-        if d.weekday() < 5 and iso not in hol and (current.id, iso) not in codes:
+        if not is_weekend(d, wdays) and iso not in hol and (current.id, iso) not in codes:
             out["ish_kunlari"] += 1
             att = atts.get(iso)
             if att is not None:
@@ -533,11 +534,12 @@ def admin_day(
 def get_absent_employees(db: Session, date: str) -> List[models.Employee]:
     """Berilgan sanada 'Ishga keldim' bosmagan, faol (rahbariyat/direktor/
     zamdirektordan tashqari) xodimlar ro'yxati — telegram eslatma (qo'lda va
-    avtomatik kunlik) funksiyalari uchun umumiy. Bayram kuni — bo'sh ro'yxat
-    (bot eslatma yubormaydi)."""
-    from .holidays import is_holiday
+    avtomatik kunlik) funksiyalari uchun umumiy. Bayram va dam olish kuni — bo'sh
+    ro'yxat (bot eslatma yubormaydi); kadr ish kuni deb belgilagan shanba/yakshanba —
+    oddiy ish kuni kabi."""
+    from .holidays import is_working_day
     from .employees import revert_expired_statuses
-    if is_holiday(db, date):
+    if not is_working_day(db, date):
         return []
     # Bugun boshlangan/tugagan ta'til va h.k. — eslatmadan oldin holatlarni yangilaymiz
     revert_expired_statuses(db)

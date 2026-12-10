@@ -743,13 +743,17 @@ class CorrectionSeen(Base):
 
 
 class Holiday(Base):
-    """Kadr belgilagan bayram (dam olish) kuni — tabel, davomat hisobi va
-    09:00 telegram eslatmasida ish kuni hisoblanmaydi."""
+    """Kadr belgilagan maxsus kun:
+    - kind="holiday" — bayram (dam olish) kuni: tabel, davomat hisobi va
+      09:01 telegram eslatmasida ish kuni hisoblanmaydi;
+    - kind="workday" — ish kuni deb belgilangan shanba/yakshanba: oddiy ish kuni
+      kabi hisoblanadi (davomat, tabel, telegram eslatmasi)."""
     __tablename__ = "holidays"
 
     id         = Column(Integer, primary_key=True, index=True)
     date       = Column(String(10), unique=True, nullable=False, index=True)  # "2026-09-01"
     name       = Column(String(200), nullable=False)                          # "Mustaqillik kuni"
+    kind       = Column(String(10), nullable=False, default="holiday", server_default="holiday")  # holiday | workday
     created_by = Column(Integer, ForeignKey("employees.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 

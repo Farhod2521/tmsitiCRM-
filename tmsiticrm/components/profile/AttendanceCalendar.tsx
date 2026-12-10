@@ -244,6 +244,8 @@ export default function AttendanceCalendar() {
 
   // Kadr kalendarida belgilangan bayram kunlari: {kun: nomi}
   const [holidays, setHolidays] = useState<Map<number, string>>(new Map());
+  // Ish kuni deb belgilangan shanba/yakshanbalar
+  const [workdays, setWorkdays] = useState<Set<number>>(new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -251,11 +253,12 @@ export default function AttendanceCalendar() {
       const [recs, t, hs] = await Promise.all([
         apiFetch<Attendance[]>(`/attendance/my-month?year=${year}&month=${month}`),
         apiFetch<Attendance | null>(`/attendance/today`),
-        apiFetch<{ date: string; name: string }[]>(`/holidays?year=${year}&month=${month}`).catch(() => []),
+        apiFetch<{ date: string; name: string; kind?: string }[]>(`/holidays?year=${year}&month=${month}&include_workdays=true`).catch(() => []),
       ]);
       setRecords(recs);
       setTodayRec(t);
-      setHolidays(new Map(hs.map(h => [Number(h.date.slice(-2)), h.name])));
+      setHolidays(new Map(hs.filter(h => h.kind !== "workday").map(h => [Number(h.date.slice(-2)), h.name])));
+      setWorkdays(new Set(hs.filter(h => h.kind === "workday").map(h => Number(h.date.slice(-2)))));
     } catch (e) {
       console.error("Davomat yuklanmadi:", e);
     } finally {
@@ -506,7 +509,7 @@ export default function AttendanceCalendar() {
                 {cells.map((d, idx) => {
                   if (d === null) return <div key={`e${idx}`} />;
                   const dow = (firstDow + d - 1) % 7;
-                  const isWeekend = dow >= 5;
+                  const isWeekend = dow >= 5 && !workdays.has(d);
                   const present = presentDays.has(d);
                   const rec = recByDay.get(d);
                   const isToday = isCurrentMonth && d === todayDay;
@@ -516,7 +519,7 @@ export default function AttendanceCalendar() {
                   const holiday = holidays.get(d);
                   return (
                     <div key={d}
-                      title={rec ? `Soat ${timeStr ?? ""} — ${lateLabel(rec)}` : holiday ? `Bayram: ${holiday}` : undefined}
+                      title={rec ? `Soat ${timeStr ?? ""} — ${lateLabel(rec)}` : holiday ? `Bayram: ${holiday}` : workdays.has(d) ? "Ish kuni (kadr belgilagan)" : undefined}
                       className="flex flex-col items-center justify-center relative"
                       style={{
                         minHeight: 66,

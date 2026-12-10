@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from . import models
 from .routers.attendance import TZ_UZ
-from .routers.holidays import month_holidays
+from .routers.holidays import month_holidays, month_workdays, is_weekend
 from .status_periods import status_code_map
 
 R, S = models.RoleEnum, models.EmployeeStatusEnum
@@ -55,6 +55,7 @@ def build(db: Session, year: int, month: int, day_from: int = 1, day_to: int = 1
     emp_ids = [e.id for e in employees]
 
     holidays = month_holidays(db, year, month)
+    workdays = month_workdays(db, year, month)
     statuses = status_code_map(db, employees, d_from, d_to)
     att = {(a.employee_id, a.date) for a in db.query(models.Attendance.employee_id, models.Attendance.date)
            .filter(models.Attendance.employee_id.in_(emp_ids), models.Attendance.date >= d_from,
@@ -73,7 +74,7 @@ def build(db: Session, year: int, month: int, day_from: int = 1, day_to: int = 1
         if (emp.id, iso) in overrides:
             code = overrides[(emp.id, iso)]
             return (_work_code(emp) if code == "8" else DISPLAY.get(code, code)), True
-        if d.weekday() >= 5:
+        if is_weekend(d, workdays):
             return "X", True
         if day in holidays:
             return "Б", True

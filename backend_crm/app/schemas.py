@@ -147,12 +147,14 @@ class StatusPeriodOut(BaseModel):
 class HolidayIn(BaseModel):
     date_from: str                 # "2026-09-01"
     date_to:   Optional[str] = None  # bir necha kunlik bayram uchun (masalan, Navro'z)
-    name:      str
+    name:      str = ""            # ish kuni uchun ixtiyoriy
+    kind:      Literal["holiday", "workday"] = "holiday"  # bayram | ish kuni (shanba/yakshanba)
 
 class HolidayOut(BaseModel):
     id:   int
     date: str
     name: str
+    kind: str = "holiday"
     model_config = {"from_attributes": True}
 
 
@@ -294,6 +296,7 @@ class AutoTabelOut(BaseModel):
     working_days: int      # shu oyning ish kunlari soni (dush-juma, bayramlarsiz)
     rows: List[AutoTabelRow]
     holidays: dict = {}    # {kun: bayram nomi}, masalan {"1": "Mustaqillik kuni"}
+    workdays: List[int] = []  # ish kuni deb belgilangan shanba/yakshanba kunlari, masalan [6]
     late_limit_min: int = 60        # "Arizasiz kechikish" chegarasi (0:04/1:00)
     note_late_limit_min: int = 480  # "Ruxsatdan ortiq kechikish" chegarasi (2:54/8:00)
 

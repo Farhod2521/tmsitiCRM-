@@ -23,7 +23,7 @@ from ..database import get_db
 from ..deps import get_current_employee
 from ..name_match import match_employee, normalize
 from .attendance import WORK_START_HOUR, WORK_START_MIN, late_from_minutes, work_start_of
-from .holidays import month_holidays
+from .holidays import month_holidays, month_workdays, is_weekend
 from .tabel import HOLIDAY_CODE
 from ..status_periods import status_code_map
 
@@ -274,6 +274,7 @@ def _build_turniket_tabel(db: Session, year: int, month: int) -> schemas.AutoTab
         by_emp_day.setdefault(r.employee_id, {})[int(r.date[-2:])] = r
 
     holidays = month_holidays(db, year, month)
+    workdays = month_workdays(db, year, month)
     status_codes = status_code_map(db, employees, f"{month_prefix}01", f"{month_prefix}{days_in_month:02d}")
 
     rows = []
@@ -284,7 +285,7 @@ def _build_turniket_tabel(db: Session, year: int, month: int) -> schemas.AutoTab
         late_min = 0
         for day in range(1, days_in_month + 1):
             d = date(year, month, day)
-            if d.weekday() >= 5:
+            if is_weekend(d, workdays):
                 cells[str(day)] = "X"
                 continue
             if day in holidays:
@@ -316,13 +317,14 @@ def _build_turniket_tabel(db: Session, year: int, month: int) -> schemas.AutoTab
 
     working_days = sum(
         1 for d in range(1, days_in_month + 1)
-        if date(year, month, d).weekday() < 5 and d not in holidays
+        if not is_weekend(date(year, month, d), workdays) and d not in holidays
     )
     return schemas.AutoTabelOut(
         days_in_month=days_in_month,
         working_days=working_days,
         rows=rows,
         holidays={str(k): v for k, v in holidays.items()},
+        workdays=sorted(workdays),
     )
 
 
@@ -365,6 +367,7 @@ def get_employee_month(
     ).all()
     rec_by_day = {int(r.date[-2:]): r for r in records}
     holidays = month_holidays(db, year, month)
+    workdays = month_workdays(db, year, month)
     status_codes = status_code_map(db, [emp], f"{month_prefix}01", f"{month_prefix}{days_in_month:02d}")
 
     days: List[schemas.TurniketDayDetail] = []
@@ -377,7 +380,7 @@ def get_employee_month(
         rec = rec_by_day.get(day)
 
         status_code = status_codes.get((emp.id, d.isoformat()))
-        if weekday >= 5:
+        if is_weekend(d, workdays):
             status = "dam_olish"
         elif day in holidays:
             status = "bayram"

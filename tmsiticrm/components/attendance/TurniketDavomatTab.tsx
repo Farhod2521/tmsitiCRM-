@@ -25,6 +25,7 @@ interface TabelData {
   working_days: number;
   rows: TabelRow[];
   holidays?: Record<string, string>;  // {kun: bayram nomi}
+  workdays?: number[];                 // ish kuni deb belgilangan shanba/yakshanba kunlari
 }
 
 interface PreviewRow {
@@ -231,8 +232,8 @@ export default function TurniketDavomatTab({ canImport = true }: { canImport?: b
                 <th className="text-left px-3 py-2 text-xs font-bold sticky left-0" style={{ color: "#91929E", background: "#FAFCFF", minWidth: 190, left: 32, zIndex: 1 }}>Ism familiyasi</th>
                 {days.map(d => (
                   <th key={d} className="px-1 py-2 text-center" style={{ minWidth: 40, background: "#FAFCFF" }}>
-                    <div className="text-[10px] font-bold" style={{ color: data.holidays?.[String(d)] ? "#E0457B" : "#0A1629" }}
-                      title={data.holidays?.[String(d)]}>{d}</div>
+                    <div className="text-[10px] font-bold" style={{ color: data.holidays?.[String(d)] ? "#E0457B" : data.workdays?.includes(d) ? "#00A578" : "#0A1629" }}
+                      title={data.holidays?.[String(d)] ?? (data.workdays?.includes(d) ? "Ish kuni (kadr belgilagan)" : undefined)}>{d}</div>
                     <div className="text-[8px]" style={{ color: "#B8C2D6" }}>{WEEK_DAYS[weekdayOf(year, month, d)]}</div>
                   </th>
                 ))}

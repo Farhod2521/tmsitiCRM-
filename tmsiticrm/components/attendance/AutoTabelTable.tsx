@@ -49,6 +49,7 @@ interface AutoTabelData {
   working_days: number;
   rows: AutoTabelRow[];
   holidays?: Record<string, string>;  // {kun: bayram nomi}
+  workdays?: number[];                 // ish kuni deb belgilangan shanba/yakshanba kunlari
   late_limit_min?: number;       // arizasiz kechikish chegarasi (1:00)
   note_late_limit_min?: number;  // ruxsatdan ortiq kechikish chegarasi (8:00)
 }
@@ -407,8 +408,8 @@ export default function AutoTabelTable() {
                 </th>
                 {days.map(d => (
                   <th key={d} className="px-1 py-2 text-center" style={{ minWidth: 34, background: "#FAFCFF" }}>
-                    <div className="text-[10px] font-bold" style={{ color: data.holidays?.[String(d)] ? "#E0457B" : "#0A1629" }}
-                      title={data.holidays?.[String(d)]}>{d}</div>
+                    <div className="text-[10px] font-bold" style={{ color: data.holidays?.[String(d)] ? "#E0457B" : data.workdays?.includes(d) ? "#00A578" : "#0A1629" }}
+                      title={data.holidays?.[String(d)] ?? (data.workdays?.includes(d) ? "Ish kuni (kadr belgilagan)" : undefined)}>{d}</div>
                     <div className="text-[8px]" style={{ color: "#B8C2D6" }}>{WEEK_DAYS[weekdayOf(year, month, d)]}</div>
                   </th>
                 ))}
@@ -567,6 +568,7 @@ export default function AutoTabelTable() {
           month={month}
           daysInMonth={data.days_in_month}
           holidays={data.holidays}
+          workdays={data.workdays}
           onClose={() => setEditRow(null)}
           onSaved={() => load(year, month)}
         />

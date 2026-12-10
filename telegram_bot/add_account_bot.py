@@ -323,7 +323,7 @@ async def send_daily_attendance_reminder(context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     if not data.get("count"):
-        log.info("Bugun barcha faol xodimlar 'Ishga keldim' bosgan — eslatma yuborilmadi.")
+        log.info("Bugun dam olish/bayram kuni yoki barcha faol xodimlar 'Ishga keldim' bosgan — eslatma yuborilmadi.")
         return
 
     personal_text = ("⏰ Assalomu alaykum! Bugun hali ‘Ishga keldim’ tugmasini bosmadingiz. Iltimos, tizimga kirib "
@@ -633,11 +633,12 @@ def build_app() -> Application:
     app.job_queue.run_daily(
         send_daily_attendance_reminder,
         time=dt.time(hour=9, minute=1, tzinfo=TZ_UZ),
-        # PTB 20.0+ da 0-6 = yakshanba—shanba (dushanba—yakshanba EMAS!). Shu sabab
-        # (0,1,2,3,4) aslida yaksh—payshanba edi va juma/shanba o'rniga yakshanba
-        # kuni ham xato yuborilardi. Dushanba(1)—juma(5) — shanba(6)/yakshanba(0)
-        # dam olish kuni, eslatma yuborilmaydi.
-        days=(1, 2, 3, 4, 5),
+        # Har kuni ishga tushadi — bugun ish kunimi, backend hal qiladi
+        # (/bot/attendance-reminder): dam olish va bayram kunlari bo'sh ro'yxat
+        # qaytadi (eslatma yuborilmaydi), kadr kalendarda ish kuni deb belgilagan
+        # shanba/yakshanba — oddiy ish kuni kabi eslatma yuboriladi.
+        # (PTB 20.0+ da 0-6 = yakshanba—shanba.)
+        days=(0, 1, 2, 3, 4, 5, 6),
         name="daily_attendance_reminder",
     )
 

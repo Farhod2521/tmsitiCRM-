@@ -150,6 +150,19 @@ class ApiService {
     };
   }
 
+  /// Kadr kalendarida ish kuni deb belgilangan shanba/yakshanba kunlari: {kun}.
+  static Future<Set<int>> workdays(int year, int month) async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/holidays?year=$year&month=$month&include_workdays=true'),
+      headers: _headers(),
+    );
+    final data = await _handle(res);
+    return {
+      for (final h in data as List)
+        if (h['kind'] == 'workday') int.parse((h['date'] as String).substring(8)),
+    };
+  }
+
   static Future<List<ArrivedRow>> todayList() async {
     final res = await http.get(
       Uri.parse('$baseUrl/attendance/today-list'),

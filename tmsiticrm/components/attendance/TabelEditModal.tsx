@@ -38,12 +38,13 @@ const PALETTE: { code: string | null; label: string }[] = [
 
 /** Kadr: bitta xodimning oylik davomatini qo'lda tuzatish. Kunlarni tanlab,
  *  pastdagi koddan birini bosing — "Saqlash" bosilganda tabelga yoziladi. */
-export default function TabelEditModal({ row, year, month, daysInMonth, holidays, onClose, onSaved }: {
+export default function TabelEditModal({ row, year, month, daysInMonth, holidays, workdays, onClose, onSaved }: {
   row: EditableRow;
   year: number;
   month: number;
   daysInMonth: number;
   holidays?: Record<string, string>;
+  workdays?: number[];   // ish kuni deb belgilangan shanba/yakshanba kunlari
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -77,7 +78,7 @@ export default function TabelEditModal({ row, year, month, daysInMonth, holidays
     const s = new Set<number>();
     for (let d = 1; d <= daysInMonth; d++) {
       const dow = (new Date(year, month - 1, d).getDay() + 6) % 7;
-      if (dow < 5 && !holidays?.[String(d)]) s.add(d);
+      if ((dow < 5 || workdays?.includes(d)) && !holidays?.[String(d)]) s.add(d);
     }
     setSelected(s);
   }

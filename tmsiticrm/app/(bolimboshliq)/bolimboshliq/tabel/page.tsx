@@ -29,9 +29,10 @@ const MON_NAMES = ["Yanvar","Fevral","Mart","Aprel","May","Iyun","Iyul","Avgust"
 function daysInMonth(year: number, month: number) {
   return new Date(year, month, 0).getDate();
 }
-function isWknd(year: number, month: number, day: number) {
+// workdays — kadr kalendarda ish kuni deb belgilagan shanba/yakshanbalar
+function isWknd(year: number, month: number, day: number, workdays?: Set<number>) {
   const w = new Date(year, month - 1, day).getDay();
-  return w === 0 || w === 6;
+  return (w === 0 || w === 6) && !workdays?.has(day);
 }
 
 interface ApiEmployee {
@@ -65,12 +66,12 @@ function apiToLocal(api: ApiEmployee[]): Emp[] {
   }));
 }
 
-function fillWeekends(emps: Emp[], year: number, month: number, total: number): Emp[] {
+function fillWeekends(emps: Emp[], year: number, month: number, total: number, workdays: Set<number>): Emp[] {
   return emps.map(e => {
     const days = { ...e.days };
     for (let d = 1; d <= total; d++) {
       // Qolgan kunlar backenddan (davomat, bayram, ta'til) — bo'sh kun "kelmagan" bo'lib qoladi
-      if (isWknd(year, month, d) && !days[d]) days[d] = "X";
+      if (isWknd(year, month, d, workdays) && !days[d]) days[d] = "X";
     }
     return { ...e, days };
   });
@@ -89,6 +90,7 @@ export default function TabelPage() {
   const [saved,   setSaved]   = useState(false);
   const [_deptId, setDeptId]  = useState<number | null>(null);
   const [deptName,setDeptName]= useState(DEPT);
+  const [workdays, setWorkdays] = useState<Set<number>>(new Set());
 
   const total    = daysInMonth(year, month);
   const activeDays = tab === "half"
@@ -104,10 +106,15 @@ export default function TabelPage() {
       setDeptId(dId);
 
       const query = dId ? `?year=${y}&month=${m}&department_id=${dId}` : `?year=${y}&month=${m}`;
-      const data  = await apiFetch<ApiEmployee[]>(`/tabel/month${query}`);
+      const [data, special] = await Promise.all([
+        apiFetch<ApiEmployee[]>(`/tabel/month${query}`),
+        apiFetch<{ date: string; kind?: string }[]>(`/holidays?year=${y}&month=${m}&include_workdays=true`).catch(() => []),
+      ]);
+      const wd = new Set(special.filter(h => h.kind === "workday").map(h => Number(h.date.slice(-2))));
+      setWorkdays(wd);
 
       const tot = daysInMonth(y, m);
-      setEmps(fillWeekends(apiToLocal(data), y, m, tot));
+      setEmps(fillWeekends(apiToLocal(data), y, m, tot, wd));
     } catch (err) {
       console.error("Tabel yuklashda xato:", err);
     } finally {
@@ -137,7 +144,7 @@ export default function TabelPage() {
 
   /* ── Toggle code ── */
   const toggle = useCallback((empId: number, day: number) => {
-    if (isWknd(year, month, day)) return;
+    if (isWknd(year, month, day, workdays)) return;
     setEmps(prev => prev.map(e => {
       if (e.id !== empId || e.locked.includes(day)) return e;
       const cur = e.days[day] ?? "";
@@ -146,7 +153,7 @@ export default function TabelPage() {
       return { ...e, days: { ...e.days, [day]: cycle[(idx + 1) % cycle.length] } };
     }));
     setSaved(false);
-  }, [year, month]);
+  }, [year, month, workdays]);
 
   /* ── Save to API ── */
   async function handleSave() {
@@ -195,7 +202,7 @@ export default function TabelPage() {
 
   /* ── Cell ── */
   function DayCell({ e, d }: { e: Emp; d: number }) {
-    const wk   = isWknd(year, month, d);
+    const wk   = isWknd(year, month, d, workdays);
     const code: Code = wk ? "X" : (e.days[d] ?? "");
     const s    = CS[code] ?? CS[""];
     const lock = wk || e.locked.includes(d);
@@ -324,7 +331,7 @@ export default function TabelPage() {
                   </th>
                 ))}
                 {activeDays.map(d => {
-                  const wk = isWknd(year, month, d);
+                  const wk = isWknd(year, month, d, workdays);
                   return (
                     <th key={d} style={{ border: "1px solid #c5c6cf", background: wk ? "#475569" : "#2563EB", color: wk ? "#CBD5E1" : "#EFF6FF", fontWeight: 700, fontSize: 11, padding: "7px 1px", textAlign: "center" }}>
                       {d}

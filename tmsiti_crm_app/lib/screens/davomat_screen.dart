@@ -481,6 +481,7 @@ class _MyAttendanceTabState extends State<_MyAttendanceTab>
   OfficeInfo? _office;
   List<AttendanceRecord> _month = [];
   Map<int, String> _holidays = {};
+  Set<int> _workdays = {}; // ish kuni deb belgilangan shanba/yakshanbalar
   AttendanceNote? _myNote;
   String? _error;
 
@@ -527,6 +528,8 @@ class _MyAttendanceTabState extends State<_MyAttendanceTab>
       // Bayramlar alohida — server hali yangilanmagan bo'lsa ham ekran ishlasin
       final hs = await ApiService.holidays(now.year, now.month);
       if (mounted) setState(() => _holidays = hs);
+      final wd = await ApiService.workdays(now.year, now.month);
+      if (mounted) setState(() => _workdays = wd);
     } catch (_) {
       // jim — pastda "Ishga keldim" tugmasi baribir ishlayveradi
     } finally {
@@ -596,7 +599,7 @@ class _MyAttendanceTabState extends State<_MyAttendanceTab>
                   _buildCheckInButton(),
                   const SizedBox(height: 14),
                 ],
-                _TimeAnalysisCard(month: _month, today: _today, holidays: _holidays),
+                _TimeAnalysisCard(month: _month, today: _today, holidays: _holidays, workdays: _workdays),
 
                 const SizedBox(height: 14),
                 _buildNoteSection(),
@@ -1476,11 +1479,13 @@ class _TimeAnalysisCard extends StatelessWidget {
   final List<AttendanceRecord> month;
   final AttendanceRecord? today;
   final Map<int, String> holidays; // bayram kunlari ish kuni hisoblanmaydi
+  final Set<int> workdays; // ish kuni deb belgilangan shanba/yakshanbalar
 
   const _TimeAnalysisCard({
     required this.month,
     required this.today,
     this.holidays = const {},
+    this.workdays = const {},
   });
 
   static const int _workdayMin = 8 * 60;
@@ -1497,7 +1502,7 @@ class _TimeAnalysisCard extends StatelessWidget {
     int workdaysTotal = 0; // oydagi barcha ish kunlari (Du–Ju, bayramlarsiz)
     int workdaysSoFar = 0; // bugungacha o'tgan ish kunlari
     for (var d = 1; d <= daysInMonth; d++) {
-      if (DateTime(now.year, now.month, d).weekday <= 5 &&
+      if ((DateTime(now.year, now.month, d).weekday <= 5 || workdays.contains(d)) &&
           !holidays.containsKey(d)) {
         workdaysTotal++;
         if (d <= now.day) workdaysSoFar++;

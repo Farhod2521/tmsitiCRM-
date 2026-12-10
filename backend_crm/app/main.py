@@ -49,6 +49,8 @@ if engine.dialect.name == "postgresql":
         _conn.execute(_sql("ALTER TYPE employee_status_enum ADD VALUE IF NOT EXISTS 'ish_haqisiz_tatil'"))
         _conn.execute(_sql("ALTER TABLE employees ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE"))
         _conn.execute(_sql("ALTER TABLE employees ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP"))
+        # Kalendar: bayram (holiday) yoki ish kuni deb belgilangan shanba/yakshanba (workday)
+        _conn.execute(_sql("ALTER TABLE holidays ADD COLUMN IF NOT EXISTS kind VARCHAR(10) NOT NULL DEFAULT 'holiday'"))
 
 # Holatlar tarixi jadvali bo'sh bo'lsa (birinchi ishga tushirish) — joriy
 # holatlar va eski qo'lda to'ldirilgan tabeldan tiklanadi.

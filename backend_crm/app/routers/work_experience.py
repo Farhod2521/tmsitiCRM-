@@ -26,7 +26,7 @@ from ..database import get_db
 from ..deps import get_current_employee
 from ..name_match import match_employee, normalize
 from ..status_periods import status_code_map
-from .holidays import month_holidays
+from .holidays import month_holidays, month_workdays, is_weekend
 
 router = APIRouter(prefix="/ish-staji", tags=["Ish staji"])
 
@@ -129,8 +129,9 @@ def _full_month_mt(db: Session, rows: list, year: int, month: int) -> set[int]:
         ).all()
     }
     holidays = month_holidays(db, year, month)
+    extra = month_workdays(db, year, month)
     workdays = [date(year, month, d).isoformat() for d in range(1, days + 1)
-                if date(year, month, d).weekday() < 5 and d not in holidays]
+                if not is_weekend(date(year, month, d), extra) and d not in holidays]
     result = set()
     for e in emps:
         if workdays and all(overrides.get((e.id, d), codes.get((e.id, d))) == "MT" for d in workdays):

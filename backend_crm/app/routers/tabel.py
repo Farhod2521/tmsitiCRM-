@@ -12,7 +12,7 @@ from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_employee
 from .attendance import TZ_UZ, WORK_START_HOUR, WORK_START_MIN, excuse_map, fmt_hm_short, late_split, work_start_of, workday_minutes
-from .holidays import month_holidays
+from .holidays import month_holidays, month_workdays, is_weekend
 from ..status_periods import status_code_map
 
 router = APIRouter(prefix="/tabel", tags=["Tabel"])
@@ -155,10 +155,10 @@ def _notes_by_day(db: Session, emp_ids: list[int], date_from: str, date_to: str)
     return result
 
 
-def _auto_day(emp, d: date, day: int, holidays, last_day_to_count, status_codes, att, excused, notes):
+def _auto_day(emp, d: date, day: int, holidays, workdays, last_day_to_count, status_codes, att, excused, notes):
     """Bitta kun uchun avtomatik hisob: (kod, ishlagan, sababsiz kechikish,
     sababli kechikish, day_info) — daqiqalarda."""
-    if d.weekday() >= 5:
+    if is_weekend(d, workdays):
         return "X", 0, 0, 0, None
     if day in holidays:
         return HOLIDAY_CODE, 0, 0, 0, None
@@ -199,9 +199,10 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
     today = datetime.now(TZ_UZ).date()
     last_day_to_count = today.day if (year, month) == (today.year, today.month) else days_in_month
     holidays = month_holidays(db, year, month)
+    workdays = month_workdays(db, year, month)
     working_days = sum(
         1 for d in range(1, days_in_month + 1)
-        if date(year, month, d).weekday() < 5 and d not in holidays
+        if not is_weekend(date(year, month, d), workdays) and d not in holidays
     )
 
     depts = db.query(models.Department).all()
@@ -255,7 +256,7 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
             d = date(year, month, day)
             key = str(day)
             code, worked, late, exc, info = _auto_day(
-                emp, d, day, holidays, last_day_to_count, status_codes, emp_days.get(day), excused, notes,
+                emp, d, day, holidays, workdays, last_day_to_count, status_codes, emp_days.get(day), excused, notes,
             )
             auto_cells[key] = code
             # Kadr qo'lda tuzatgan kun — avtomatik hisob o'rniga shu kod
@@ -303,6 +304,7 @@ def _build_auto_tabel(db: Session, year: int, month: int) -> schemas.AutoTabelOu
         working_days=working_days,
         rows=rows,
         holidays={str(k): v for k, v in holidays.items()},
+        workdays=sorted(workdays),
         late_limit_min=LATE_LIMIT_MIN,
         note_late_limit_min=NOTE_LATE_LIMIT_MIN,
     )
