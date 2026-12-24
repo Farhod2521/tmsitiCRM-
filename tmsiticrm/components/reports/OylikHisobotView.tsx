@@ -188,6 +188,8 @@ export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = 
                 <span>F.I.Sh.</span>
                 <span>Lavozimi</span>
                 <span>Qilgan ish hisoboti ({data.period_label})</span>
+                <span className="text-center text-xs leading-tight">Bo&apos;lim boshlig&apos;i bahosi</span>
+                <span className="text-center text-xs leading-tight">Kadrlar bo&apos;limi bahosi</span>
                 <span>Hisobot</span>
               </div>
               {g.shown.map((e, i) => (

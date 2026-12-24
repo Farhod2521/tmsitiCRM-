@@ -656,6 +656,8 @@ class SubmissionEmployeeOut(BaseModel):
     position: str
     status: Literal["topshirgan", "topshirmagan"]
     periods: List[SubmissionPeriodOut]
+    bolim_ball: Optional[float] = None   # bo'lim boshlig'i bahosi (0-23)
+    kadr_ball: Optional[float] = None    # kadrlar bo'limi bahosi (0-25)
 
 class SubmissionDeptOut(BaseModel):
     id: int

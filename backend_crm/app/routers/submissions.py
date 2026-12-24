@@ -16,6 +16,7 @@ from ..missing_reports_image import build_missing_reports_images
 from ..telegram import telegram_send_photos
 from ..utils_weeks import get_month_weeks, today_uz
 from .reports import _MONTH_NAMES_UZ, _REPORT_VIEW_ROLES
+from .tabel import attendance_balls
 
 router = APIRouter(prefix="/reports/submissions", tags=["Hisobot topshirish holati"])
 
@@ -138,6 +139,22 @@ def _overview(db: Session, year: int, month: int) -> schemas.SubmissionsOut:
     )
 
 
+def _fill_balls(db: Session, data: schemas.SubmissionsOut) -> None:
+    """Bo'lim boshlig'i va kadrlar bahosi — xodimning oylik hisobotidagi (monthly_report) bilan bir xil:
+    kadr bali davomatdan avtomatik, bo'lmasa kadr qo'lda qo'ygani."""
+    S = models.Score
+    scores = {
+        s.employee_id: s for s in
+        db.query(S.employee_id, S.bolim_ball, S.kadr_ball).filter(S.year == data.year, S.month == data.month)
+    }
+    auto = attendance_balls(db, data.year, data.month)
+    for d in data.departments:
+        for e in d.employees:
+            s = scores.get(e.employee_id)
+            e.bolim_ball = s.bolim_ball if s else None
+            e.kadr_ball = auto.get(e.employee_id, s.kadr_ball if s else None)
+
+
 def _telegram_message(db: Session, year: int, month: int) -> tuple[schemas.SubmissionsOut, List[bytes]]:
     """(holat, rasmlar). Ko'rish va yuborish uchun bitta manba."""
     _check_period(year, month)
@@ -159,9 +176,11 @@ def _telegram_message(db: Session, year: int, month: int) -> tuple[schemas.Submi
 @router.get("", response_model=schemas.SubmissionsOut)
 def submissions(year: int, month: int, db: Session = Depends(get_db),
                 _: models.Employee = Depends(_require_viewer)):
-    """Bo'limlar bo'yicha xodimlarning (rahbariyatdan tashqari) shu oydagi hisobot holati va fayllari."""
+    """Bo'limlar bo'yicha xodimlarning (rahbariyatdan tashqari) shu oydagi hisobot holati, fayllari va baholari."""
     _check_period(year, month)
-    return _overview(db, year, month)
+    data = _overview(db, year, month)
+    _fill_balls(db, data)
+    return data
 
 
 @router.get("/telegram", response_model=schemas.SubmissionsTelegramOut)

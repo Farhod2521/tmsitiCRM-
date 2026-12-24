@@ -1,5 +1,6 @@
 "use client";
 
+import ScoreGauge, { type ScoreItem } from "@/components/reports/ScoreGauge";
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -43,7 +44,6 @@ interface TimeAnalysis {
   samarali_min: number; kechikish_min: number; total_min: number;
   samarali_pct: number; kechikish_pct: number;
 }
-interface ScoreItem { label: string; ball: number | null; max_ball: number; }
 interface Scores { ijro_edo: ScoreItem; ijro_ichki: ScoreItem; kadr: ScoreItem; bolim: ScoreItem; umumiy: ScoreItem; comment: string | null; }
 interface Summary {
   kelgan_kunlar: number; kechikkan_kunlar: number; kelmagan_kunlar: number;
@@ -124,35 +124,6 @@ function TimeDonut({ ta }: { ta: TimeAnalysis }) {
         <span className="font-bold text-lg" style={{ color: "#0A1629" }}>{fmtHM(ta.total_min)}</span>
         <span className="text-[10px] mt-1" style={{ color: "#91929E" }}>soat</span>
       </div>
-    </div>
-  );
-}
-
-/* ── Baholash gauge (dumaloq) ── */
-function ScoreGauge({ item, size = 110, compact = false }: { item: ScoreItem; size?: number; compact?: boolean }) {
-  const stroke = compact ? 6 : 9, r = (size - stroke) / 2, c = 2 * Math.PI * r;
-  const val = item.ball ?? 0;
-  const pct = item.max_ball ? Math.min(val / item.max_ball, 1) : 0;
-  const color = pct >= 0.8 ? "#00C48C" : pct >= 0.5 ? "#FFBD21" : "#FF5C5C";
-  return (
-    <div className="flex flex-col items-center gap-1.5 flex-1" style={{ minWidth: size + 20 }}>
-      <div className="relative" style={{ width: size, height: size }}>
-        <svg width={size} height={size} className="-rotate-90">
-          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#F0F3F8" strokeWidth={stroke} />
-          {item.ball != null && (
-            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke}
-              strokeDasharray={`${c * pct} ${c}`} strokeLinecap="round" />
-          )}
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-          <span className={compact ? "font-bold text-sm" : "font-bold text-xl"} style={{ color: item.ball != null ? "#0A1629" : "#C4CBD6" }}>
-            {item.ball != null ? item.ball : "—"}
-          </span>
-          <span className="text-[9px] mt-0.5" style={{ color: "#A8B0BD" }}>/{item.max_ball}</span>
-        </div>
-      </div>
-      <p className={compact ? "text-[10px] font-bold text-center leading-tight" : "text-xs font-bold text-center"} style={{ color: "#0A1629" }}>{item.label}</p>
-      {!compact && <p className="text-[10px]" style={{ color: "#91929E" }}>Maksimal ball: {item.max_ball}</p>}
     </div>
   );
 }
