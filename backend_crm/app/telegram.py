@@ -126,6 +126,37 @@ def telegram_send_file(chat_id, filename: str, data: bytes, ctype: str = "applic
         return None
 
 
+def telegram_send_photos(chat_id, images: list[bytes], caption: str = "") -> bool:
+    """PNG rasmlarni bitta xabar qilib yuboradi: bitta bo'lsa — sendPhoto, 2-10 ta — albom.
+    caption (Telegram HTML) birinchi rasm ostida chiqadi."""
+    import uuid
+    if len(images) == 1:
+        return telegram_send_file(chat_id, "hisobot.png", images[0], "image/png", caption) is not None
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        _log.warning("TELEGRAM_BOT_TOKEN sozlanmagan — rasmlar yuborilmadi")
+        return False
+    media = [{"type": "photo", "media": f"attach://p{i}"} for i in range(len(images))]
+    if caption:
+        media[0].update(caption=caption, parse_mode="HTML")
+    boundary = uuid.uuid4().hex
+    fields = {"chat_id": str(chat_id), "media": json.dumps(media)}
+    body = b"".join(
+        [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8") for k, v in fields.items()]
+        + [f'--{boundary}\r\nContent-Disposition: form-data; name="p{i}"; filename="hisobot_{i + 1}.png"\r\n'
+           "Content-Type: image/png\r\n\r\n".encode("utf-8") + data + b"\r\n" for i, data in enumerate(images)]
+        + [f"--{boundary}--\r\n".encode("utf-8")]
+    )
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMediaGroup", data=body, method="POST",
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return bool(json.loads(resp.read().decode("utf-8")).get("ok"))
+    except Exception as e:
+        _log.warning("Telegram albom yuborilmadi: %s", e)
+        return False
+
+
 def telegram_edit_photo(chat_id, message_id: int, data: bytes, caption: str = "",
                         reply_markup: dict | None = None, filename: str = "photo.jpg",
                         ctype: str = "image/jpeg") -> dict | None:

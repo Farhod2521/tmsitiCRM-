@@ -1,199 +1,231 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useMemo, type ReactNode } from "react";
 import Header from "@/components/layout/Header";
 import { apiFetch } from "@/lib/api";
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Loader2, Building2,
-  Users, Eye, FileSpreadsheet,
+  BriefcaseBusiness, Building2, CalendarCheck2, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
+  ClipboardCheck, FileSpreadsheet, Loader2, RotateCcw, Send, Users, XCircle, type LucideIcon,
 } from "lucide-react";
 import MonthlyReportModal from "@/components/reports/MonthlyReportModal";
 import MonthlyTableModal from "@/components/reports/MonthlyTableModal";
+import TelegramMissingModal from "@/components/reports/TelegramMissingModal";
+import SubmissionRow, { ROW_GRID, type SubmissionEmployee } from "@/components/reports/SubmissionRow";
 
 const MON_NAMES = [
   "Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun",
   "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr",
 ];
+const CARD = { background: "#FFFFFF", borderRadius: 18, boxShadow: "0px 6px 24px rgba(120,140,180,0.12)" };
+const FIELD = { border: "1px solid #D5DFEC", borderRadius: 12, height: 44, background: "#FFFFFF" };
 
-interface Department { id: number; name: string; dept_type: string; order_num: number; }
-interface Employee {
-  id: number;
-  full_name: string;
-  position: string;
-  department_id: number | null;
-  department: Department | null;
-  role: string;
+interface Submissions {
+  year: number; month: number; period_label: string; is_future: boolean;
+  total: number; submitted: number; missing: number;
+  departments: { id: number; name: string; employees: SubmissionEmployee[] }[];
 }
 
-function mkAvatar(n: string) {
-  return n.split(" ").filter(Boolean).map(w => w[0]).join("").toUpperCase().slice(0, 2);
+function FilterSelect({ label, icon: Icon, value, onChange, options }: {
+  label: string; icon: LucideIcon; value: string; onChange: (v: string) => void;
+  options: { value: string; label: string }[];
+}) {
+  const active = value !== "";
+  return (
+    <label className="block min-w-0">
+      <span className="block text-xs font-bold mb-1.5" style={{ color: "#3D4557" }}>{label}</span>
+      <span className="relative flex items-center" style={{ ...FIELD, ...(active ? { border: "1px solid #3F8CFF", background: "#F0F6FF" } : {}) }}>
+        <Icon size={18} className="absolute left-3 pointer-events-none" style={{ color: active ? "#1F66E5" : "#5B6475" }} />
+        <select value={value} onChange={e => onChange(e.target.value)}
+          className="w-full h-full pl-10 pr-9 text-sm truncate bg-transparent appearance-none cursor-pointer"
+          style={{ color: "#0A1629", fontWeight: active ? 700 : 400, borderRadius: 12 }}>
+          <option value="">Barchasi</option>
+          {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <ChevronDown size={16} className="absolute right-3 pointer-events-none" style={{ color: "#5B6475" }} />
+      </span>
+    </label>
+  );
 }
-const AVATAR_COLORS = ["#3F8CFF", "#6D5DD3", "#00C48C", "#FFBD21", "#FF5C5C", "#15C0E6", "#FF8C42"];
+
+function StatPill({ icon: Icon, label, value, color, bg }: {
+  icon: LucideIcon; label: string; value: number; color: string; bg: string;
+}) {
+  return (
+    <span className="inline-flex items-center gap-2 px-3.5 py-2 text-xs" style={{ background: bg, color: "#3D4557", borderRadius: 18 }}>
+      <Icon size={16} style={{ color }} /> {label}: <b className="text-sm" style={{ color }}>{value}</b>
+    </span>
+  );
+}
 
 export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = {}) {
   const now = new Date();
   const [year, setYear]   = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
-  const [reportTarget, setReportTarget] = useState<Employee | null>(null);
+  const [loaded, setLoaded] = useState<Submissions | null>(null);
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [dept, setDept] = useState("");
+  const [position, setPosition] = useState("");
+  const [status, setStatus] = useState("");
+  const [openRow, setOpenRow] = useState<number | null>(null);
+  const [reportTarget, setReportTarget] = useState<number | null>(null);
   const [showTable, setShowTable] = useState(false);
+  const [showTelegram, setShowTelegram] = useState(false);
 
-  const load = useCallback(() => {
-    setLoading(true);
-    apiFetch<Employee[]>("/employees/")
-      .then(list => {
-        setEmployees(list.filter(e => e.role !== "superadmin"));
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
+  const key = `${year}-${month}-${attempt}`;
+  // Boshqa oyga o'tilganda eski oy ma'lumoti ko'rinib qolmasin
+  const data = loaded && loaded.year === year && loaded.month === month ? loaded : null;
+  const error = failed?.key === key ? failed.message : null;
+  const filtered = dept !== "" || position !== "" || status !== "";
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let stale = false;
+    apiFetch<Submissions>(`/reports/submissions?year=${year}&month=${month}`)
+      .then(d => { if (!stale) setLoaded(d); })
+      .catch(e => { if (!stale) setFailed({ key, message: e instanceof Error ? e.message : "Xatolik" }); });
+    return () => { stale = true; };
+  }, [year, month, key]);
 
   function chMonth(dir: number) {
     let m = month + dir; let y = year;
     if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; }
-    setYear(y); setMonth(m);
+    setYear(y); setMonth(m); setOpenRow(null);
   }
 
-  const groups = useMemo(() => {
-    const map = new Map<number, { dept: Department; employees: Employee[] }>();
-    const noDept: Employee[] = [];
-    for (const e of employees) {
-      if (!e.department) { noDept.push(e); continue; }
-      if (!map.has(e.department.id)) map.set(e.department.id, { dept: e.department, employees: [] });
-      map.get(e.department.id)!.employees.push(e);
-    }
-    const list = Array.from(map.values()).sort((a, b) => (a.dept.order_num - b.dept.order_num) || a.dept.name.localeCompare(b.dept.name));
-    if (noDept.length) list.push({ dept: { id: 0, name: "Bo'limsiz", dept_type: "xizmat", order_num: 999 }, employees: noDept });
-    return list;
-  }, [employees]);
+  function clearFilters() { setDept(""); setPosition(""); setStatus(""); }
 
-  function toggle(id: number) {
-    setExpanded(p => {
-      const next = new Set(p);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }
+  // Filtr ro'yxatlari oxirgi yuklangan ma'lumotdan — oy almashayotganda tanlov yo'qolmaydi
+  const deptOptions = (loaded?.departments ?? []).map(d => ({ value: String(d.id), label: d.name }));
+  const positionOptions = useMemo(() =>
+    [...new Set((loaded?.departments ?? []).flatMap(d => d.employees.map(e => e.position)))]
+      .sort((a, b) => a.localeCompare(b))
+      .map(p => ({ value: p, label: p })), [loaded]);
+  const statusOptions = [
+    { value: "topshirgan", label: `Topshirgan${data ? ` (${data.submitted})` : ""}` },
+    { value: "topshirmagan", label: `Topshirmagan${data ? ` (${data.missing})` : ""}` },
+  ];
+
+  const groups = useMemo(() => (data?.departments ?? [])
+    .filter(d => !dept || String(d.id) === dept)
+    .map(d => ({
+      ...d,
+      shown: d.employees.filter(e => (!position || e.position === position) && (!status || e.status === status)),
+    }))
+    .filter(d => d.shown.length > 0), [data, dept, position, status]);
 
   return (
     <div>
-      <Header title="Oylik hisobot" subtitle="Bo'limlar bo'yicha xodimlarning to'liq oylik hisobotini ko'ring" />
-      {topSlot}
+      <Header title="Oylik hisobot" subtitle="Bo'limlar bo'yicha xodimlarning qilgan ish hisobotini ko'ring" />
 
-      <div className="flex items-center justify-end gap-3 mb-5 flex-wrap">
-        <button onClick={() => setShowTable(true)}
-          className="flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-opacity"
-          style={{ background: "#00C48C", borderRadius: 12, boxShadow: "0px 6px 12px rgba(0,196,140,0.3)" }}>
-          <FileSpreadsheet size={16} /> XLSX ko'rish
-        </button>
-        <div className="flex items-center gap-1 p-1" style={{ background: "#FFFFFF", borderRadius: 12, boxShadow: "0px 6px 58px rgba(196,203,214,0.103611)" }}>
-          <button onClick={() => chMonth(-1)} className="w-8 h-8 flex items-center justify-center rounded hover:bg-[#F4F9FD] transition-colors">
-            <ChevronLeft size={15} style={{ color: "#3F8CFF" }} />
+      <div className="flex items-start justify-between gap-x-4 flex-wrap">
+        {topSlot}
+        <div className="flex items-center gap-3 mb-5 ml-auto flex-wrap">
+          <button onClick={() => setShowTelegram(true)} disabled={!data || data.is_future || data.missing === 0}
+            className="flex items-center gap-2 px-4 py-3 text-sm font-bold text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+            style={{ background: "#2481CC", borderRadius: 14 }}>
+            <Send size={16} /> Topshirmaganlarni guruhga yuborish
           </button>
-          <span className="px-3 font-bold text-sm" style={{ color: "#0A1629", minWidth: 130, textAlign: "center" }}>
-            {MON_NAMES[month - 1]} {year}
-          </span>
-          <button onClick={() => chMonth(1)} className="w-8 h-8 flex items-center justify-center rounded hover:bg-[#F4F9FD] transition-colors">
-            <ChevronRight size={15} style={{ color: "#3F8CFF" }} />
+          <button onClick={() => setShowTable(true)}
+            className="flex items-center gap-2 px-4 py-3 text-sm font-bold text-white hover:opacity-90 transition-opacity"
+            style={{ background: "#00A86B", borderRadius: 14 }}>
+            <FileSpreadsheet size={16} /> XLSX ko&apos;rish
           </button>
         </div>
       </div>
 
-      {loading ? (
+      <div className="px-5 py-4 mb-5" style={CARD}>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <FilterSelect label="Bo'lim" icon={Building2} value={dept} onChange={setDept} options={deptOptions} />
+          <FilterSelect label="Lavozim" icon={BriefcaseBusiness} value={position} onChange={setPosition} options={positionOptions} />
+          <FilterSelect label="Qilgan ish hisoboti" icon={ClipboardCheck} value={status} onChange={setStatus} options={statusOptions} />
+          <div>
+            <span className="block text-xs font-bold mb-1.5" style={{ color: "#3D4557" }}>Davr</span>
+            <div className="flex items-center px-1.5" style={FIELD}>
+              <CalendarCheck2 size={18} className="ml-1.5 flex-shrink-0" style={{ color: "#5B6475" }} />
+              <button onClick={() => chMonth(-1)} aria-label="Oldingi oy" className="w-8 h-8 ml-1 flex items-center justify-center rounded-lg hover:bg-[#F0F6FF]">
+                <ChevronLeft size={18} style={{ color: "#1F66E5" }} />
+              </button>
+              <span className="flex-1 text-center font-bold text-sm whitespace-nowrap" style={{ color: "#0A1629" }}>
+                {MON_NAMES[month - 1]} {year}
+              </span>
+              <button onClick={() => chMonth(1)} aria-label="Keyingi oy" className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-[#F0F6FF]">
+                <ChevronRight size={18} style={{ color: "#1F66E5" }} />
+              </button>
+            </div>
+          </div>
+        </div>
+        {filtered && (
+          <button onClick={clearFilters} className="flex items-center gap-2 mt-3 text-sm font-bold hover:opacity-70" style={{ color: "#1F66E5" }}>
+            <RotateCcw size={15} /> Filtrlarni tozalash
+          </button>
+        )}
+      </div>
+
+      {error ? (
+        <div className="py-16 text-center" style={CARD}>
+          <p role="alert" className="font-bold text-sm" style={{ color: "#D93636" }}>{error}</p>
+          <button onClick={() => setAttempt(a => a + 1)} className="mt-4 px-5 py-2.5 text-sm font-bold text-white"
+            style={{ background: "#3F8CFF", borderRadius: 10 }}>Qayta urinish</button>
+        </div>
+      ) : !data ? (
         <div className="flex items-center justify-center py-20">
           <Loader2 size={28} className="animate-spin" style={{ color: "#3F8CFF" }} />
         </div>
       ) : groups.length === 0 ? (
-        <div className="py-20 text-center" style={{ background: "#FFFFFF", borderRadius: 24, boxShadow: "0px 6px 58px rgba(196,203,214,0.103611)" }}>
-          <Users size={36} style={{ color: "#D9E3F0", margin: "0 auto" }} />
-          <p className="font-bold mt-3" style={{ color: "#0A1629" }}>Xodimlar topilmadi</p>
+        <div className="py-16 text-center" style={CARD}>
+          <Users size={36} style={{ color: "#C4CBD6", margin: "0 auto" }} />
+          <p className="font-bold text-sm mt-3" style={{ color: "#0A1629" }}>
+            {filtered ? "Tanlangan filtrlar bo'yicha xodim yo'q" : "Xodimlar topilmadi"}
+          </p>
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
-          {groups.map(({ dept, employees: emps }) => {
-            const isOpen = expanded.has(dept.id);
-            return (
-              <div key={dept.id} style={{ background: "#FFFFFF", borderRadius: 20, boxShadow: "0px 6px 58px rgba(196,203,214,0.103611)", overflow: "hidden" }}>
-                <button onClick={() => toggle(dept.id)}
-                  className="w-full flex items-center justify-between px-6 py-4 text-left hover:bg-[#FAFCFF] transition-colors">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 flex items-center justify-center flex-shrink-0" style={{ background: "rgba(63,140,255,0.1)", borderRadius: 12 }}>
-                      <Building2 size={18} style={{ color: "#3F8CFF" }} />
-                    </div>
-                    <div>
-                      <p className="font-bold text-sm" style={{ color: "#0A1629" }}>{dept.name}</p>
-                      <p className="text-xs mt-0.5" style={{ color: "#91929E" }}>{emps.length} ta xodim</p>
-                    </div>
-                  </div>
-                  <ChevronDown size={18} style={{ color: "#7D8592", transform: isOpen ? "rotate(180deg)" : "none", transition: "transform 0.15s" }} />
-                </button>
-
-                {isOpen && (
-                  <div style={{ borderTop: "1px solid #F4F9FD" }}>
-                    <table className="w-full">
-                      <thead>
-                        <tr style={{ borderBottom: "1px solid #F4F9FD" }}>
-                          {["Ism familiyasi", "Lavozimi", ""].map((h, i) => (
-                            <th key={i} className="text-left px-6 py-3 text-xs font-bold uppercase"
-                              style={{ color: "#91929E", letterSpacing: "0.04em", background: "#FAFCFF" }}>
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {emps.map((e, i) => (
-                          <tr key={e.id} className="hover:bg-[#FAFCFF] transition-colors"
-                            style={{ borderBottom: i < emps.length - 1 ? "1px solid #F4F9FD" : "none" }}>
-                            <td className="px-6 py-3.5">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
-                                  style={{ background: AVATAR_COLORS[e.id % AVATAR_COLORS.length], borderRadius: 9 }}>
-                                  {mkAvatar(e.full_name)}
-                                </div>
-                                <span className="text-sm font-bold" style={{ color: "#0A1629" }}>{e.full_name}</span>
-                              </div>
-                            </td>
-                            <td className="px-6 py-3.5 text-sm" style={{ color: "#7D8592" }}>{e.position}</td>
-                            <td className="px-6 py-3.5 text-right">
-                              <button onClick={() => setReportTarget(e)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 transition-opacity"
-                                style={{ background: "#3F8CFF", borderRadius: 9 }}>
-                                <Eye size={13} /> Hisobot ko'rish
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+        <div className="flex flex-col gap-5">
+          {groups.map(g => (
+            <section key={g.id} className="p-3 md:p-4" style={CARD}>
+              <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-12 h-12 flex items-center justify-center flex-shrink-0" style={{ background: "#DCE8FF", borderRadius: 14 }}>
+                    <Building2 size={22} style={{ color: "#1F66E5" }} />
+                  </span>
+                  <h2 className="text-lg font-bold" style={{ color: "#0A1629", lineHeight: 1.25 }}>{g.name}</h2>
+                  <span className="px-3 py-1.5 text-xs font-bold whitespace-nowrap" style={{ background: "#E5EDFF", color: "#24407A", borderRadius: 14 }}>
+                    {g.employees.length} ta xodim
+                  </span>
+                </div>
+                {!data.is_future && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <StatPill icon={CheckCircle2} label="Topshirgan" color="#008A64" bg="#EAF8F2"
+                      value={g.employees.filter(e => e.status === "topshirgan").length} />
+                    <StatPill icon={XCircle} label="Topshirmagan" color="#D93636" bg="#FFF0F0"
+                      value={g.employees.filter(e => e.status === "topshirmagan").length} />
                   </div>
                 )}
               </div>
-            );
-          })}
+
+              <div className={`hidden px-5 py-3 text-sm font-bold ${ROW_GRID}`}
+                style={{ color: "#24304A", background: "#E3EAF5", borderRadius: 8 }}>
+                <span>#</span>
+                <span>F.I.Sh.</span>
+                <span>Lavozimi</span>
+                <span>Qilgan ish hisoboti ({data.period_label})</span>
+                <span>Hisobot</span>
+              </div>
+              {g.shown.map((e, i) => (
+                <SubmissionRow key={e.employee_id} emp={e} index={i + 1} year={year} month={month} isFuture={data.is_future}
+                  open={openRow === e.employee_id}
+                  onToggle={() => setOpenRow(openRow === e.employee_id ? null : e.employee_id)}
+                  onFullReport={() => setReportTarget(e.employee_id)} />
+              ))}
+            </section>
+          ))}
         </div>
       )}
 
-      {reportTarget && (
-        <MonthlyReportModal
-          employeeId={reportTarget.id}
-          year={year}
-          month={month}
-          onClose={() => setReportTarget(null)}
-        />
+      {reportTarget !== null && (
+        <MonthlyReportModal employeeId={reportTarget} year={year} month={month} onClose={() => setReportTarget(null)} />
       )}
-
-      {showTable && (
-        <MonthlyTableModal
-          year={year}
-          month={month}
-          onClose={() => setShowTable(false)}
-        />
-      )}
+      {showTable && <MonthlyTableModal year={year} month={month} onClose={() => setShowTable(false)} />}
+      {showTelegram && <TelegramMissingModal year={year} month={month} onClose={() => setShowTelegram(false)} />}
     </div>
   );
 }

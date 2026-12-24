@@ -632,6 +632,48 @@ class MissingReportOut(BaseModel):
     text: str
 
 
+# ── Hisobot topshirish holati (Oylik hisobot sahifasi) ───────────────────────
+class SubmissionPeriodOut(BaseModel):
+    """Oydagi bitta hisobot davri (2026-oktabrdan — butun oy)."""
+    week: int
+    label: str
+    submitted: bool = False
+    report_id: Optional[int] = None
+    uploaded_at: Optional[datetime] = None
+    ball: Optional[float] = None
+    excerpt: Optional[str] = None       # ish tavsifining boshi (oddiy matn)
+    description: Optional[str] = None   # to'liq tavsif (HTML) — faqat bitta xodim so'ralganda
+    files: List[WeeklyReportFileOut] = []
+
+class SubmissionEmployeeOut(BaseModel):
+    employee_id: int
+    full_name: str
+    position: str
+    status: Literal["topshirgan", "topshirmagan", "talab_etilmaydi"]
+    exempt_reason: Optional[str] = None
+    periods: List[SubmissionPeriodOut]
+
+class SubmissionDeptOut(BaseModel):
+    id: int
+    name: str
+    employees: List[SubmissionEmployeeOut]
+
+class SubmissionsOut(BaseModel):
+    year: int
+    month: int
+    period_label: str
+    is_future: bool
+    total: int        # hisobot topshirishi kerak bo'lganlar
+    submitted: int
+    missing: int
+    departments: List[SubmissionDeptOut]
+
+class SubmissionsTelegramOut(BaseModel):
+    count: int
+    caption: str          # Telegram HTML
+    images: List[str]     # data-URI PNG
+
+
 # ── Xodim oylik hisoboti (direktor sahifasi) ─────────────────────────────────
 class MonthlyReportSummary(BaseModel):
     kelgan_kunlar: int
