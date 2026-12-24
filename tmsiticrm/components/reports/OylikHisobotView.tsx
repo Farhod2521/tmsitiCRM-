@@ -4,12 +4,13 @@ import { useState, useEffect, useMemo, type ReactNode } from "react";
 import Header from "@/components/layout/Header";
 import { apiFetch } from "@/lib/api";
 import {
-  BriefcaseBusiness, Building2, CalendarCheck2, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
+  BriefcaseBusiness, Building2, CalendarCheck2, CheckCircle2, ChevronLeft, ChevronRight,
   ClipboardCheck, FileSpreadsheet, Loader2, RotateCcw, Send, Users, XCircle, type LucideIcon,
 } from "lucide-react";
 import MonthlyReportModal from "@/components/reports/MonthlyReportModal";
 import MonthlyTableModal from "@/components/reports/MonthlyTableModal";
 import TelegramMissingModal from "@/components/reports/TelegramMissingModal";
+import FilterSelect from "@/components/reports/FilterSelect";
 import SubmissionRow, { ROW_GRID, type SubmissionEmployee } from "@/components/reports/SubmissionRow";
 
 const MON_NAMES = [
@@ -23,28 +24,6 @@ interface Submissions {
   year: number; month: number; period_label: string; is_future: boolean;
   total: number; submitted: number; missing: number;
   departments: { id: number; name: string; employees: SubmissionEmployee[] }[];
-}
-
-function FilterSelect({ label, icon: Icon, value, onChange, options }: {
-  label: string; icon: LucideIcon; value: string; onChange: (v: string) => void;
-  options: { value: string; label: string }[];
-}) {
-  const active = value !== "";
-  return (
-    <label className="block min-w-0">
-      <span className="block text-xs font-bold mb-1.5" style={{ color: "#3D4557" }}>{label}</span>
-      <span className="relative flex items-center" style={{ ...FIELD, ...(active ? { border: "1px solid #3F8CFF", background: "#F0F6FF" } : {}) }}>
-        <Icon size={18} className="absolute left-3 pointer-events-none" style={{ color: active ? "#1F66E5" : "#5B6475" }} />
-        <select value={value} onChange={e => onChange(e.target.value)}
-          className="w-full h-full pl-10 pr-9 text-sm truncate bg-transparent appearance-none cursor-pointer"
-          style={{ color: "#0A1629", fontWeight: active ? 700 : 400, borderRadius: 12 }}>
-          <option value="">Barchasi</option>
-          {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-        <ChevronDown size={16} className="absolute right-3 pointer-events-none" style={{ color: "#5B6475" }} />
-      </span>
-    </label>
-  );
 }
 
 function StatPill({ icon: Icon, label, value, color, bg }: {
@@ -95,14 +74,14 @@ export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = 
   function clearFilters() { setDept(""); setPosition(""); setStatus(""); }
 
   // Filtr ro'yxatlari oxirgi yuklangan ma'lumotdan — oy almashayotganda tanlov yo'qolmaydi
-  const deptOptions = (loaded?.departments ?? []).map(d => ({ value: String(d.id), label: d.name }));
+  const deptOptions = (loaded?.departments ?? []).map(d => ({ value: String(d.id), label: d.name, count: d.employees.length }));
   const positionOptions = useMemo(() =>
     [...new Set((loaded?.departments ?? []).flatMap(d => d.employees.map(e => e.position)))]
       .sort((a, b) => a.localeCompare(b))
       .map(p => ({ value: p, label: p })), [loaded]);
   const statusOptions = [
-    { value: "topshirgan", label: `Topshirgan${data ? ` (${data.submitted})` : ""}` },
-    { value: "topshirmagan", label: `Topshirmagan${data ? ` (${data.missing})` : ""}` },
+    { value: "topshirgan", label: "Topshirgan", count: data?.submitted, color: "#008A64" },
+    { value: "topshirmagan", label: "Topshirmagan", count: data?.missing, color: "#D93636" },
   ];
 
   const groups = useMemo(() => (data?.departments ?? [])
