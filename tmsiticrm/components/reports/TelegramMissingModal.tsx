@@ -4,16 +4,7 @@ import { useState, useEffect } from "react";
 import { X, Loader2, Send, CheckCircle2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 
-interface Preview { count: number; caption: string; images: string[]; }
-
-/** Telegram HTML'dagi yagona teg — <b>. */
-function Caption({ text }: { text: string }) {
-  return (
-    <p className="text-sm whitespace-pre-line" style={{ color: "#0A1629", lineHeight: 1.5 }}>
-      {text.split(/<b>(.*?)<\/b>/g).map((part, i) => i % 2 ? <b key={i}>{part}</b> : part)}
-    </p>
-  );
-}
+interface Preview { count: number; images: string[]; }
 
 /** Hisobot topshirmaganlar ro'yxati guruhda qanday ko'rinishini ko'rsatadi va yuboradi. */
 export default function TelegramMissingModal({
@@ -74,7 +65,6 @@ export default function TelegramMissingModal({
                   <img key={i} src={src} alt={`Topshirmaganlar ro'yxati, ${i + 1}-sahifa`} className="w-full block" />
                 ))}
               </div>
-              <div className="px-4 py-3"><Caption text={preview.caption} /></div>
             </div>
           ) : preview ? (
             <div className="py-12 text-center">

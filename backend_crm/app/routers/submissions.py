@@ -22,18 +22,9 @@ router = APIRouter(prefix="/reports/submissions", tags=["Hisobot topshirish hola
 _R = models.RoleEnum
 _S = models.EmployeeStatusEnum
 
-# Hisobot talab qilinmaydiganlar — /reports/weekly/missing bilan bir xil qoida
-_EXEMPT_STATUSES = {_S.otpuska, _S.dekret, _S.shafyor_farrosh}
-_STATUS_LABELS = {
-    _S.otpuska: "Mehnat ta'tilida",
-    _S.dekret: "Dekretda",
-    _S.shafyor_farrosh: "Texnik xodim",
-    _S.xizmat_safarida: "Xizmat safarida",
-    _S.oquv_tatilida: "O'quv ta'tilida",
-    _S.mehnatga_layoqatsiz: "Bolnichniyda",
-    _S.online: "Onlayn ishlaydi",
-    _S.ish_haqisiz_tatil: "Ish haqisiz ta'tilda",
-}
+# Hisobot talab qilinmaydiganlar — sahifada ham, Telegram ro'yxatida ham ko'rinmaydi
+_HIDDEN_ROLES = {_R.superadmin, _R.direktor, _R.zamdirektor}
+_HIDDEN_STATUSES = {_S.otpuska, _S.dekret, _S.shafyor_farrosh}
 
 
 def _require_viewer(current: models.Employee = Depends(get_current_employee)) -> models.Employee:
@@ -55,12 +46,6 @@ def _plain(desc: Optional[str]) -> str:
 
 def _has_description(desc: Optional[str]) -> bool:
     return bool(_plain(desc)) or "<img" in (desc or "")
-
-
-def _exempt_reason(e: models.Employee) -> Optional[str]:
-    if e.status in _EXEMPT_STATUSES or not e.is_active:
-        return _STATUS_LABELS.get(e.status, "Faol emas")
-    return None
 
 
 def _periods(db: Session, emp_ids: List[int], year: int, month: int,
@@ -115,33 +100,32 @@ def _is_future(year: int, month: int) -> bool:
 
 def _overview(db: Session, year: int, month: int) -> schemas.SubmissionsOut:
     depts = {d.id: d for d in db.query(models.Department).all()}
-    # Rahbariyat hisobot topshirmaydi — sahifada ham, Telegram ro'yxatida ham ko'rinmaydi
+    # Rahbariyat, ta'til/dekretdagilar, texnik va faol bo'lmagan xodimlar chiqmaydi
     emps = [
         e for e in db.query(models.Employee)
-        .filter(models.Employee.role.notin_([_R.superadmin, _R.direktor, _R.zamdirektor]))
+        .filter(
+            models.Employee.is_active == True,
+            models.Employee.role.notin_(_HIDDEN_ROLES),
+            models.Employee.status.notin_(_HIDDEN_STATUSES),
+        )
         .order_by(models.Employee.id)
         if not (e.department_id in depts and depts[e.department_id].dept_type == models.DeptTypeEnum.rahbariyat)
     ]
     periods = _periods(db, [e.id for e in emps], year, month)
 
     groups: Dict[int, schemas.SubmissionDeptOut] = {}
-    total = submitted = missing = 0
+    submitted = 0
     for e in emps:
         rows = periods[e.id]
         done = any(p.submitted for p in rows)
-        reason = None if done else _exempt_reason(e)
-        status = "topshirgan" if done else "talab_etilmaydi" if reason else "topshirmagan"
-        if status != "talab_etilmaydi":
-            total += 1
-            submitted += done
-            missing += not done
+        submitted += done
         d = depts.get(e.department_id)
         key = d.id if d else 0
         if key not in groups:
             groups[key] = schemas.SubmissionDeptOut(id=key, name=d.name if d else "Bo'limsiz", employees=[])
         groups[key].employees.append(schemas.SubmissionEmployeeOut(
             employee_id=e.id, full_name=e.full_name, position=e.position,
-            status=status, exempt_reason=reason, periods=rows,
+            status="topshirgan" if done else "topshirmagan", periods=rows,
         ))
 
     def order(g: schemas.SubmissionDeptOut):
@@ -151,18 +135,17 @@ def _overview(db: Session, year: int, month: int) -> schemas.SubmissionsOut:
     return schemas.SubmissionsOut(
         year=year, month=month, period_label=_period_label(year, month),
         is_future=_is_future(year, month),
-        total=total, submitted=submitted, missing=missing,
+        total=len(emps), submitted=submitted, missing=len(emps) - submitted,
         departments=sorted(groups.values(), key=order),
     )
 
 
 def _deadline_text(db: Session, year: int, month: int) -> str:
-    """Hisobotni hozir qachongacha yuklash mumkinligi (yuklash qoidasi bilan bir xil)."""
+    """Rasmdagi muddat yozuvi: joriy oy — bugun kechgacha, o'tgan oy — uzaytirilgan muddat."""
     t = today_uz()
     weeks = get_month_weeks(year, month)
-    month_name = _MONTH_NAMES_UZ[month - 1].lower()
     if (year, month) == (t.year, t.month):
-        return f"Topshirish muddati: {weeks[-1]['end'].day}-{month_name}, 23:59 gacha"
+        return "Hisobotni bugun kechgacha yuklang"
     open_until = [o.open_until for o in (_active_override(db, year, month, w["week"]) for w in weeks) if o]
     if open_until:
         u = max(open_until)
@@ -170,14 +153,14 @@ def _deadline_text(db: Session, year: int, month: int) -> str:
     return "Topshirish muddati tugagan"
 
 
-def _telegram_message(db: Session, year: int, month: int) -> tuple[schemas.SubmissionsOut, str, List[bytes]]:
-    """(holat, rasm osti matni — Telegram HTML, rasmlar). Ko'rish va yuborish uchun bitta manba."""
+def _telegram_message(db: Session, year: int, month: int) -> tuple[schemas.SubmissionsOut, List[bytes]]:
+    """(holat, rasmlar). Ko'rish va yuborish uchun bitta manba."""
     _check_period(year, month)
     if _is_future(year, month):
         raise HTTPException(status_code=400, detail="Bu oy hali boshlanmagan")
     data = _overview(db, year, month)
     if not data.missing:
-        return data, "", []
+        return data, []
     groups = []
     for d in data.departments:
         people = [(e.full_name, e.position) for e in d.employees if e.status == "topshirmagan"]
@@ -185,18 +168,9 @@ def _telegram_message(db: Session, year: int, month: int) -> tuple[schemas.Submi
             groups.append((d.name, people))
     deadline = _deadline_text(db, year, month)
     period = f"{data.period_label} {year}"
-    caption = "\n".join([
-        "\U0001F4CC <b>Hisobot topshirmaganlar</b>",
-        f"\U0001F5D3 {period}",
-        "",
-        f"✅ Topshirgan: <b>{data.submitted}</b>",
-        f"❌ Topshirmagan: <b>{data.missing}</b>",
-        "",
-        f"⏳ {deadline}",
-    ])
     images = build_missing_reports_images(
         groups, period=period, submitted=data.submitted, total=data.total, deadline=deadline)
-    return data, caption, images
+    return data, images
 
 
 @router.get("", response_model=schemas.SubmissionsOut)
@@ -211,9 +185,9 @@ def submissions(year: int, month: int, db: Session = Depends(get_db),
 def telegram_preview(year: int, month: int, db: Session = Depends(get_db),
                      _: models.Employee = Depends(_require_viewer)):
     """Guruhga boradigan xabarning aynan o'zi — yuborishdan oldin ko'rish uchun."""
-    data, caption, images = _telegram_message(db, year, month)
+    data, images = _telegram_message(db, year, month)
     return schemas.SubmissionsTelegramOut(
-        count=data.missing, caption=caption,
+        count=data.missing,
         images=["data:image/png;base64," + base64.b64encode(i).decode() for i in images],
     )
 
@@ -222,13 +196,13 @@ def telegram_preview(year: int, month: int, db: Session = Depends(get_db),
 def telegram_send(year: int, month: int, db: Session = Depends(get_db),
                   _: models.Employee = Depends(_require_viewer)):
     """Topshirmaganlar ro'yxatini Telegram guruhiga yuboradi."""
-    data, caption, images = _telegram_message(db, year, month)
+    data, images = _telegram_message(db, year, month)
     if not images:
         raise HTTPException(status_code=400, detail="Hamma hisobot topshirgan — yuboriladigan ro'yxat yo'q")
     chat_id = os.getenv("TELEGRAM_CHAT_ID")
     if not chat_id or not os.getenv("TELEGRAM_BOT_TOKEN"):
         raise HTTPException(status_code=500, detail="TELEGRAM_BOT_TOKEN yoki TELEGRAM_CHAT_ID sozlanmagan")
-    if not telegram_send_photos(chat_id, images, caption):
+    if not telegram_send_photos(chat_id, images):
         raise HTTPException(status_code=502, detail="Telegram xabarini yuborib bo'lmadi")
     return {"ok": True, "count": data.missing}
 

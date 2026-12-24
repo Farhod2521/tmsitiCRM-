@@ -1,5 +1,6 @@
 """Hisobot topshirmaganlar ro'yxati — bo'limlar bo'yicha guruhlangan rasm(lar).
-Telegram guruhiga albom sifatida yuboriladi; ro'yxat uzun bo'lsa bir necha sahifaga bo'linadi."""
+Telegram guruhiga albom sifatida yuboriladi; ro'yxat uzun bo'lsa bir necha sahifaga bo'linadi.
+Sarlavha va muddat faqat birinchi rasmda, keyingilarida ro'yxat davom etadi."""
 from io import BytesIO
 from typing import List, Tuple
 
@@ -9,8 +10,9 @@ from .correction_image import _font, _one_line
 
 W = 1080
 PAD = 48
-MAX_BODY = 1230      # bitta sahifadagi ro'yxat balandligi — telefonda o'qiladigan bo'lsin
+MAX_BODY = 1230      # birinchi sahifadagi ro'yxat balandligi — telefonda o'qiladigan bo'lsin
 HEADER_H = 300
+TOP_PAD = 36         # sarlavhasiz (2-, 3-...) sahifalar tepasi
 FOOTER_H = 96
 DEPT_H = 68
 ROW_H = 74
@@ -44,7 +46,7 @@ def _paginate(groups: List[Group], max_body: int) -> List[List[Block]]:
             fit = (left - DEPT_H - GAP) // ROW_H
             if fit < min(2, len(rows)) and pages[-1]:
                 pages.append([])
-                left = max_body
+                left = max_body + HEADER_H - TOP_PAD   # sarlavha o'rni ham ro'yxatga
                 continue
             take = max(1, min(fit, len(rows)))
             pages[-1].append((name, len(people), rows[:take]))
@@ -53,13 +55,7 @@ def _paginate(groups: List[Group], max_body: int) -> List[List[Block]]:
     return pages
 
 
-def _draw_page(blocks: List[Block], page: int, pages: int, period: str,
-               submitted: int, total: int, missing: int, deadline: str) -> bytes:
-    body = sum(DEPT_H + GAP + len(rows) * ROW_H for _, _, rows in blocks)
-    im = Image.new("RGB", (W, HEADER_H + body + FOOTER_H), BG)
-    d = ImageDraw.Draw(im)
-
-    # Sarlavha
+def _draw_header(d: ImageDraw.ImageDraw, period: str, submitted: int, total: int, missing: int) -> None:
     d.rectangle([0, 0, W, HEADER_H - 30], fill=NAVY)
     d.rectangle([0, 0, W, 8], fill=RED)
     d.text((PAD, 62), "TMSITI  •  OYLIK HISOBOT", font=_font(22, "SemiBold"), fill=(140, 160, 190), anchor="lm")
@@ -79,8 +75,19 @@ def _draw_page(blocks: List[Block], page: int, pages: int, period: str,
         d.rounded_rectangle([PAD, y - 7, PAD + fill_w, y + 7], radius=7, fill=GREEN)
     d.text((x1, y), label, font=lf, fill=WHITE, anchor="rm")
 
+
+def _draw_page(blocks: List[Block], page: int, pages: int, period: str,
+               submitted: int, total: int, missing: int, deadline: str) -> bytes:
+    body = sum(DEPT_H + GAP + len(rows) * ROW_H for _, _, rows in blocks)
+    first = page == 1
+    top = HEADER_H if first else TOP_PAD
+    im = Image.new("RGB", (W, top + body + FOOTER_H), BG)
+    d = ImageDraw.Draw(im)
+    if first:
+        _draw_header(d, period, submitted, total, missing)
+
     # Bo'limlar
-    y = HEADER_H
+    y = top
     for name, count, rows in blocks:
         h = DEPT_H + len(rows) * ROW_H
         d.rounded_rectangle([PAD - 16, y, W - PAD + 16, y + h], radius=22, fill=WHITE)
@@ -105,7 +112,8 @@ def _draw_page(blocks: List[Block], page: int, pages: int, period: str,
 
     # Pastki qism
     cy = y + (FOOTER_H - GAP) / 2 + 4
-    d.text((PAD, cy), deadline, font=_font(24, "SemiBold"), fill=RED, anchor="lm")
+    if first:
+        d.text((PAD, cy), deadline, font=_font(24, "SemiBold"), fill=RED, anchor="lm")
     if pages > 1:
         d.text((W - PAD, cy), f"{page} / {pages}", font=_font(22, "SemiBold"), fill=GRAY, anchor="rm")
 

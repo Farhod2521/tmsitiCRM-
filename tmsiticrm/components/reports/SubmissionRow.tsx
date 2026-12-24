@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Download, Eye, EyeOff, FileText, Loader2, CheckCircle2, XCircle, MinusCircle, ClipboardList } from "lucide-react";
+import { Download, Eye, EyeOff, FileText, Loader2, CheckCircle2, XCircle, ClipboardList } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { fmtDateTimeUz } from "@/lib/datetime";
 
@@ -11,10 +11,10 @@ export interface SubmissionPeriod {
   report_id: number | null; uploaded_at: string | null; ball: number | null;
   excerpt: string | null; description: string | null; files: SubmissionFile[];
 }
-export type SubmissionStatus = "topshirgan" | "topshirmagan" | "talab_etilmaydi";
+export type SubmissionStatus = "topshirgan" | "topshirmagan";
 export interface SubmissionEmployee {
   employee_id: number; full_name: string; position: string;
-  status: SubmissionStatus; exempt_reason: string | null; periods: SubmissionPeriod[];
+  status: SubmissionStatus; periods: SubmissionPeriod[];
 }
 
 /** Ustunlar: # | F.I.Sh. | lavozim | qilgan ish hisoboti | hisobot ko'rish */
@@ -122,9 +122,7 @@ function Detail({ emp, year, month, onFullReport }: {
         </div>
       ) : (
         <p className="text-sm" style={{ color: "#7D8592" }}>
-          {emp.status === "topshirmagan"
-            ? "Bu oy uchun ish tavsifi ham, fayl ham yuklanmagan."
-            : `Hisobot talab etilmaydi: ${emp.exempt_reason}.`}
+          Bu oy uchun ish tavsifi ham, fayl ham yuklanmagan.
         </p>
       )}
       <button onClick={onFullReport}
@@ -137,13 +135,6 @@ function Detail({ emp, year, month, onFullReport }: {
 }
 
 function Status({ emp, isFuture }: { emp: SubmissionEmployee; isFuture: boolean }) {
-  if (emp.status === "talab_etilmaydi") {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-bold" style={{ color: "#7D8592" }}>
-        <MinusCircle size={15} /> {emp.exempt_reason}
-      </span>
-    );
-  }
   if (emp.status === "topshirmagan") {
     if (isFuture) return <span className="text-xs font-bold" style={{ color: "#7D8592" }}>Oy hali boshlanmagan</span>;
     return (

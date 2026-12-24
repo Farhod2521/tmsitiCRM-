@@ -649,8 +649,7 @@ class SubmissionEmployeeOut(BaseModel):
     employee_id: int
     full_name: str
     position: str
-    status: Literal["topshirgan", "topshirmagan", "talab_etilmaydi"]
-    exempt_reason: Optional[str] = None
+    status: Literal["topshirgan", "topshirmagan"]
     periods: List[SubmissionPeriodOut]
 
 class SubmissionDeptOut(BaseModel):
@@ -670,7 +669,6 @@ class SubmissionsOut(BaseModel):
 
 class SubmissionsTelegramOut(BaseModel):
     count: int
-    caption: str          # Telegram HTML
     images: List[str]     # data-URI PNG
 
 
