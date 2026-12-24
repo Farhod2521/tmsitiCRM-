@@ -1,6 +1,6 @@
 """Hisobot topshirmaganlar ro'yxati — bo'limlar bo'yicha guruhlangan rasm(lar).
 Telegram guruhiga albom sifatida yuboriladi; ro'yxat uzun bo'lsa bir necha sahifaga bo'linadi.
-Sarlavha va muddat faqat birinchi rasmda, keyingilarida ro'yxat davom etadi."""
+Sarlavha faqat birinchi rasmda, keyingilarida ro'yxat davom etadi."""
 from io import BytesIO
 from typing import List, Tuple
 
@@ -11,7 +11,7 @@ from .correction_image import _font, _one_line
 W = 1080
 PAD = 48
 MAX_BODY = 1230      # birinchi sahifadagi ro'yxat balandligi — telefonda o'qiladigan bo'lsin
-HEADER_H = 300
+HEADER_H = 260
 TOP_PAD = 36         # sarlavhasiz (2-, 3-...) sahifalar tepasi
 FOOTER_H = 96
 DEPT_H = 68
@@ -27,7 +27,6 @@ LINE = (236, 241, 247)
 BLUE = (63, 140, 255)
 RED = (232, 62, 62)
 RED_BG = (255, 236, 236)
-GREEN = (0, 196, 140)
 
 Group = Tuple[str, List[Tuple[str, str]]]     # (bo'lim, [(F.I.Sh., lavozim), ...])
 Block = Tuple[str, int, List[Tuple[int, str, str]]]   # (bo'lim, jami soni, [(t/r, ism, lavozim)])
@@ -55,7 +54,7 @@ def _paginate(groups: List[Group], max_body: int) -> List[List[Block]]:
     return pages
 
 
-def _draw_header(d: ImageDraw.ImageDraw, period: str, submitted: int, total: int, missing: int) -> None:
+def _draw_header(d: ImageDraw.ImageDraw, period: str, missing: int) -> None:
     d.rectangle([0, 0, W, HEADER_H - 30], fill=NAVY)
     d.rectangle([0, 0, W, 8], fill=RED)
     d.text((PAD, 62), "TMSITI  •  OYLIK HISOBOT", font=_font(22, "SemiBold"), fill=(140, 160, 190), anchor="lm")
@@ -64,27 +63,18 @@ def _draw_header(d: ImageDraw.ImageDraw, period: str, submitted: int, total: int
     d.rounded_rectangle([W - PAD - 170, 48, W - PAD, 188], radius=24, fill=RED)
     d.text((W - PAD - 85, 104), str(missing), font=_font(64, "Bold"), fill=WHITE, anchor="mm")
     d.text((W - PAD - 85, 160), "xodim", font=_font(22, "SemiBold"), fill=WHITE, anchor="mm")
-    # Topshirish ulushi
-    y, x1 = 226, W - PAD
-    label = f"{submitted} / {total} topshirgan"
-    lf = _font(22, "SemiBold")
-    bar_x1 = x1 - d.textlength(label, font=lf) - 24
-    d.rounded_rectangle([PAD, y - 7, bar_x1, y + 7], radius=7, fill=(40, 56, 84))
-    fill_w = (bar_x1 - PAD) * submitted / total if total else 0
-    if fill_w >= 14:
-        d.rounded_rectangle([PAD, y - 7, PAD + fill_w, y + 7], radius=7, fill=GREEN)
-    d.text((x1, y), label, font=lf, fill=WHITE, anchor="rm")
 
 
 def _draw_page(blocks: List[Block], page: int, pages: int, period: str,
-               submitted: int, total: int, missing: int, deadline: str) -> bytes:
+               missing: int) -> bytes:
     body = sum(DEPT_H + GAP + len(rows) * ROW_H for _, _, rows in blocks)
     first = page == 1
     top = HEADER_H if first else TOP_PAD
-    im = Image.new("RGB", (W, top + body + FOOTER_H), BG)
+    footer = FOOTER_H if pages > 1 else TOP_PAD   # bitta rasmda sahifa raqami yo'q
+    im = Image.new("RGB", (W, top + body + footer), BG)
     d = ImageDraw.Draw(im)
     if first:
-        _draw_header(d, period, submitted, total, missing)
+        _draw_header(d, period, missing)
 
     # Bo'limlar
     y = top
@@ -111,10 +101,8 @@ def _draw_page(blocks: List[Block], page: int, pages: int, period: str,
         y += h + GAP
 
     # Pastki qism
-    cy = y + (FOOTER_H - GAP) / 2 + 4
-    if first:
-        d.text((PAD, cy), deadline, font=_font(24, "SemiBold"), fill=RED, anchor="lm")
     if pages > 1:
+        cy = y + (FOOTER_H - GAP) / 2 + 4
         d.text((W - PAD, cy), f"{page} / {pages}", font=_font(22, "SemiBold"), fill=GRAY, anchor="rm")
 
     buf = BytesIO()
@@ -122,13 +110,12 @@ def _draw_page(blocks: List[Block], page: int, pages: int, period: str,
     return buf.getvalue()
 
 
-def build_missing_reports_images(groups: List[Group], period: str, submitted: int, total: int,
-                                 deadline: str) -> List[bytes]:
+def build_missing_reports_images(groups: List[Group], period: str) -> List[bytes]:
     missing = sum(len(p) for _, p in groups)
     max_body = MAX_BODY
     pages = _paginate(groups, max_body)
     while len(pages) > MAX_PAGES:     # hech kim ro'yxatdan tushib qolmasin
         max_body += 200
         pages = _paginate(groups, max_body)
-    return [_draw_page(b, i, len(pages), period, submitted, total, missing, deadline)
+    return [_draw_page(b, i, len(pages), period, missing)
             for i, b in enumerate(pages, 1)]

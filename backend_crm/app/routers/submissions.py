@@ -15,7 +15,7 @@ from ..deps import get_current_employee
 from ..missing_reports_image import build_missing_reports_images
 from ..telegram import telegram_send_photos
 from ..utils_weeks import get_month_weeks, today_uz
-from .reports import _MONTH_NAMES_UZ, _REPORT_VIEW_ROLES, _active_override
+from .reports import _MONTH_NAMES_UZ, _REPORT_VIEW_ROLES
 
 router = APIRouter(prefix="/reports/submissions", tags=["Hisobot topshirish holati"])
 
@@ -138,19 +138,6 @@ def _overview(db: Session, year: int, month: int) -> schemas.SubmissionsOut:
     )
 
 
-def _deadline_text(db: Session, year: int, month: int) -> str:
-    """Rasmdagi muddat yozuvi: joriy oy — bugun kechgacha, o'tgan oy — uzaytirilgan muddat."""
-    t = today_uz()
-    weeks = get_month_weeks(year, month)
-    if (year, month) == (t.year, t.month):
-        return "Hisobotni bugun kechgacha yuklang"
-    open_until = [o.open_until for o in (_active_override(db, year, month, w["week"]) for w in weeks) if o]
-    if open_until:
-        u = max(open_until)
-        return f"Topshirish muddati: {u.day}-{_MONTH_NAMES_UZ[u.month - 1].lower()}, {u:%H:%M} gacha"
-    return "Topshirish muddati tugagan"
-
-
 def _telegram_message(db: Session, year: int, month: int) -> tuple[schemas.SubmissionsOut, List[bytes]]:
     """(holat, rasmlar). Ko'rish va yuborish uchun bitta manba."""
     _check_period(year, month)
@@ -164,10 +151,8 @@ def _telegram_message(db: Session, year: int, month: int) -> tuple[schemas.Submi
         people = [(e.full_name, e.position) for e in d.employees if e.status == "topshirmagan"]
         if people:
             groups.append((d.name, people))
-    deadline = _deadline_text(db, year, month)
     period = f"{data.period_label} {year}"
-    images = build_missing_reports_images(
-        groups, period=period, submitted=data.submitted, total=data.total, deadline=deadline)
+    images = build_missing_reports_images(groups, period=period)
     return data, images
 
 
