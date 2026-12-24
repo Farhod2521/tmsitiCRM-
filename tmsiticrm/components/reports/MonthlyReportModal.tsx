@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
-  X, Loader2, Clock, CheckCircle2, XCircle, FileText, Download,
+  X, Loader2, Clock, CheckCircle2, XCircle, FileText, Eye,
   Building2, Phone, IdCard, MessageSquareWarning, Check, PartyPopper,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import ReportFilePreviewModal, { type ReportFileRef } from "@/components/reports/ReportFilePreviewModal";
 import { fmtDateTimeUz } from "@/lib/datetime";
 
 const WEEK_DAYS = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"];
@@ -250,7 +252,7 @@ interface WeeklyFile { id: number; file_name: string; uploaded_at: string | null
 function WeekReportModal({ week, onClose }: { week: WeekRow; onClose: () => void }) {
   const [files, setFiles] = useState<WeeklyFile[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [previewFile, setPreviewFile] = useState<ReportFileRef | null>(null);
 
   useEffect(() => {
     if (!week.report_id) return;
@@ -260,22 +262,6 @@ function WeekReportModal({ week, onClose }: { week: WeekRow; onClose: () => void
       .catch(() => {})
       .finally(() => setFilesLoading(false));
   }, [week.report_id]);
-
-  async function handleDownload(fileId: number, fileName: string) {
-    if (!week.report_id) return;
-    setDownloadingId(fileId);
-    try {
-      const d = await apiFetch<{ file_name: string; file_b64: string }>(`/reports/weekly/${week.report_id}/files/${fileId}/download`);
-      const a = document.createElement("a");
-      a.href = d.file_b64;
-      a.download = d.file_name || fileName;
-      a.click();
-    } catch (e) {
-      alert(e instanceof Error ? e.message : "Fayl topilmadi");
-    } finally {
-      setDownloadingId(null);
-    }
-  }
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4"
@@ -312,12 +298,12 @@ function WeekReportModal({ week, onClose }: { week: WeekRow; onClose: () => void
           ) : files.length > 0 ? (
             <div className="flex flex-col gap-2">
               {files.map(f => (
-                <button key={f.id} onClick={() => handleDownload(f.id, f.file_name)} disabled={downloadingId === f.id}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 hover:opacity-80 transition-opacity disabled:opacity-60"
+                <button key={f.id} onClick={() => setPreviewFile({ reportId: week.report_id!, fileId: f.id, fileName: f.file_name })}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 hover:opacity-80 transition-opacity"
                   style={{ background: "#FAFCFF", borderRadius: 10, border: "1px solid #F0F3F8" }}>
                   <FileText size={14} style={{ color: "#6D5DD3", flexShrink: 0 }} />
                   <span className="text-xs font-bold truncate flex-1 text-left" style={{ color: "#0A1629" }}>{f.file_name}</span>
-                  {downloadingId === f.id ? <Loader2 size={13} className="animate-spin" style={{ color: "#91929E" }} /> : <Download size={13} style={{ color: "#91929E", flexShrink: 0 }} />}
+                  <Eye size={14} style={{ color: "#91929E", flexShrink: 0 }} />
                 </button>
               ))}
             </div>
@@ -330,6 +316,7 @@ function WeekReportModal({ week, onClose }: { week: WeekRow; onClose: () => void
           )}
         </div>
       </div>
+      {previewFile && <ReportFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />}
     </div>
   );
 }
@@ -589,7 +576,8 @@ export default function MonthlyReportModal({
       </div>
 
       {selectedNote && <NoteDetailModal note={selectedNote} onClose={() => setSelectedNote(null)} />}
-      {selectedWeek && <WeekReportModal week={selectedWeek} onClose={() => setSelectedWeek(null)} />}
+      {/* body ga: tashqi modalning backdrop-filter i ichida "fixed" fon ekranni to'liq qoplamaydi */}
+      {selectedWeek && createPortal(<WeekReportModal week={selectedWeek} onClose={() => setSelectedWeek(null)} />, document.body)}
     </div>
   );
 }

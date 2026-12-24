@@ -1,3 +1,4 @@
+import base64
 import io
 from calendar import monthrange
 from datetime import date, datetime, timedelta
@@ -5,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from .. import models, schemas
@@ -288,6 +289,55 @@ def delete_weekly_report_file(
     if f:
         db.delete(f)
         db.commit()
+
+
+MAX_PREVIEW_ROWS, MAX_PREVIEW_COLS = 500, 40
+
+
+def _preview_text(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        return v.strftime("%d.%m.%Y %H:%M" if (v.hour or v.minute) else "%d.%m.%Y")
+    if isinstance(v, date):
+        return v.strftime("%d.%m.%Y")
+    if isinstance(v, float):
+        return f"{v:.10g}"
+    return str(v)
+
+
+@router.get("/weekly/{report_id}/files/{file_id}/table", response_model=List[schemas.SheetPreviewOut])
+def preview_weekly_report_table(
+    report_id: int,
+    file_id: int,
+    db: Session = Depends(get_db),
+    current: models.Employee = Depends(get_current_employee),
+):
+    """XLSX fayl varaqlari matn ko'rinishida — saytda ko'rsatish uchun.
+    Ruxsat tekshiruvi yuklab olish bilan bir xil."""
+    data = download_weekly_report_file(report_id, file_id, db, current)
+    try:
+        raw = base64.b64decode(data["file_b64"].split(",", 1)[-1])
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        sheets = []
+        for ws in wb.worksheets:
+            if ws.sheet_state != "visible":
+                continue
+            rows, truncated = [], False
+            for i, row in enumerate(ws.iter_rows(values_only=True, max_row=MAX_PREVIEW_ROWS + 1)):
+                if i == MAX_PREVIEW_ROWS:
+                    truncated = True
+                    break
+                truncated = truncated or any(v is not None for v in row[MAX_PREVIEW_COLS:])
+                rows.append([_preview_text(v) for v in row[:MAX_PREVIEW_COLS]])
+            while rows and not any(rows[-1]):
+                rows.pop()
+            width = max((i + 1 for r in rows for i, v in enumerate(r) if v), default=0)
+            rows = [(r + [""] * width)[:width] for r in rows]
+            sheets.append(schemas.SheetPreviewOut(name=ws.title, rows=rows, truncated=truncated))
+        return sheets
+    except Exception:
+        raise HTTPException(status_code=422, detail="Excel faylni o'qib bo'lmadi — yuklab olib ko'ring")
 
 
 @router.get("/weekly/{report_id}/files/{file_id}/download")

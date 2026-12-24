@@ -570,6 +570,12 @@ class WeeklyReportFileOut(BaseModel):
     uploaded_at: Optional[datetime] = None
     model_config = {"from_attributes": True}
 
+class SheetPreviewOut(BaseModel):
+    """Excel varag'i — saytda ko'rsatish uchun."""
+    name: str
+    rows: List[List[str]]
+    truncated: bool = False
+
 class WeeklyReportOut(BaseModel):
     id: int
     employee_id: int

@@ -10,6 +10,7 @@ import {
 import MonthlyReportModal from "@/components/reports/MonthlyReportModal";
 import MonthlyTableModal from "@/components/reports/MonthlyTableModal";
 import TelegramMissingModal from "@/components/reports/TelegramMissingModal";
+import ReportFilePreviewModal, { type ReportFileRef } from "@/components/reports/ReportFilePreviewModal";
 import FilterSelect from "@/components/reports/FilterSelect";
 import SubmissionRow, { ROW_GRID, type SubmissionEmployee } from "@/components/reports/SubmissionRow";
 
@@ -47,6 +48,7 @@ export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = 
   const [position, setPosition] = useState("");
   const [status, setStatus] = useState("");
   const [reportTarget, setReportTarget] = useState<number | null>(null);
+  const [previewFile, setPreviewFile] = useState<ReportFileRef | null>(null);
   const [showTable, setShowTable] = useState(false);
   const [showTelegram, setShowTelegram] = useState(false);
 
@@ -190,7 +192,7 @@ export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = 
               </div>
               {g.shown.map((e, i) => (
                 <SubmissionRow key={e.employee_id} emp={e} index={i + 1} isFuture={data.is_future}
-                  onOpen={() => setReportTarget(e.employee_id)} />
+                  onOpen={() => setReportTarget(e.employee_id)} onFile={setPreviewFile} />
               ))}
             </section>
           ))}
@@ -200,6 +202,7 @@ export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = 
       {reportTarget !== null && (
         <MonthlyReportModal employeeId={reportTarget} year={year} month={month} onClose={() => setReportTarget(null)} />
       )}
+      {previewFile && <ReportFilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />}
       {showTable && <MonthlyTableModal year={year} month={month} onClose={() => setShowTable(false)} />}
       {showTelegram && <TelegramMissingModal year={year} month={month} onClose={() => setShowTelegram(false)} />}
     </div>

@@ -1,8 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Eye, FileText, Loader2, CheckCircle2, XCircle } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { Eye, FileText, CheckCircle2, XCircle } from "lucide-react";
+import type { ReportFileRef } from "@/components/reports/ReportFilePreviewModal";
 
 export interface SubmissionFile { id: number; file_name: string; uploaded_at: string | null; }
 export interface SubmissionPeriod {
@@ -25,36 +24,18 @@ function initials(n: string) {
   return n.split(" ").filter(Boolean).map(w => w[0]).join("").toUpperCase().slice(0, 2);
 }
 
-function FileButton({ reportId, file }: { reportId: number; file: SubmissionFile }) {
-  const [state, setState] = useState<"idle" | "loading" | "error">("idle");
-
-  async function download() {
-    setState("loading");
-    try {
-      const d = await apiFetch<{ file_name: string; file_b64: string }>(`/reports/weekly/${reportId}/files/${file.id}/download`);
-      const a = document.createElement("a");
-      a.href = d.file_b64;
-      a.download = d.file_name || file.file_name;
-      a.click();
-      setState("idle");
-    } catch {
-      setState("error");
-    }
-  }
-
+function FileButton({ file, onOpen }: { file: SubmissionFile; onOpen: () => void }) {
   return (
-    <button onClick={e => { e.stopPropagation(); download(); }} disabled={state === "loading"}
-      title={state === "error" ? "Yuklab bo'lmadi, qayta bosing" : `${file.file_name} — yuklab olish`}
+    <button onClick={e => { e.stopPropagation(); onOpen(); }} title={`${file.file_name} — ochish`}
       className="inline-flex items-center gap-2 text-xs font-bold hover:bg-[#E3EEFF] transition-colors px-2.5 py-1.5 max-w-[190px]"
-      style={{ background: "#F0F6FF", color: state === "error" ? "#D93636" : "#1F5FBF", borderRadius: 9 }}>
+      style={{ background: "#F0F6FF", color: "#1F5FBF", borderRadius: 9 }}>
       <FileText size={14} className="flex-shrink-0" />
       <span className="truncate">{file.file_name}</span>
-      {state === "loading" && <Loader2 size={13} className="animate-spin flex-shrink-0" />}
     </button>
   );
 }
 
-function Status({ emp, isFuture }: { emp: SubmissionEmployee; isFuture: boolean }) {
+function Status({ emp, isFuture, onFile }: { emp: SubmissionEmployee; isFuture: boolean; onFile: (f: ReportFileRef) => void }) {
   if (emp.status === "topshirmagan") {
     if (isFuture) return <span className="text-xs font-bold" style={{ color: "#7D8592" }}>Oy hali boshlanmagan</span>;
     return (
@@ -78,7 +59,8 @@ function Status({ emp, isFuture }: { emp: SubmissionEmployee; isFuture: boolean 
       </p>
       {files.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-          {files.slice(0, 2).map(({ f, reportId }) => <FileButton key={`${reportId}-${f.id}`} reportId={reportId} file={f} />)}
+          {files.slice(0, 2).map(({ f, reportId }) => <FileButton key={`${reportId}-${f.id}`} file={f}
+            onOpen={() => onFile({ reportId, fileId: f.id, fileName: f.file_name })} />)}
           {files.length > 2 && (
             <span className="text-xs font-bold" style={{ color: "#5B6475" }}>yana {files.length - 2} ta</span>
           )}
@@ -88,8 +70,9 @@ function Status({ emp, isFuture }: { emp: SubmissionEmployee; isFuture: boolean 
   );
 }
 
-export default function SubmissionRow({ emp, index, isFuture, onOpen }: {
+export default function SubmissionRow({ emp, index, isFuture, onOpen, onFile }: {
   emp: SubmissionEmployee; index: number; isFuture: boolean; onOpen: () => void;
+  onFile: (f: ReportFileRef) => void;
 }) {
   const color = AVATAR_COLORS[emp.employee_id % AVATAR_COLORS.length];
   return (
@@ -107,7 +90,7 @@ export default function SubmissionRow({ emp, index, isFuture, onOpen }: {
           </div>
         </div>
         <p className="hidden md:block text-sm" style={{ color: "#3D4557" }}>{emp.position}</p>
-        <div className="mt-2.5 md:mt-0 min-w-0"><Status emp={emp} isFuture={isFuture} /></div>
+        <div className="mt-2.5 md:mt-0 min-w-0"><Status emp={emp} isFuture={isFuture} onFile={onFile} /></div>
         <button onClick={e => { e.stopPropagation(); onOpen(); }}
           aria-label={`${emp.full_name}: hisobotni ko'rish`}
           className="mt-3 md:mt-0 w-full md:w-auto inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold whitespace-nowrap hover:bg-[#D3E4FF] transition-colors"
