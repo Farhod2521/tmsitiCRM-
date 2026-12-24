@@ -11,7 +11,8 @@ const POSITIONS: { value: string; icon: LucideIcon }[] = [
 ];
 
 // Bazada apostrof (' ‘ ’ ʻ `) va katta-kichik harf turlicha yozilgan bo'lishi mumkin
-const norm = (s: string) => s.toLowerCase().replace(/[‘’ʻʼ`´]/g, "'").replace(/\s+/g, " ").trim();
+export const normPosition = (s: string) => s.toLowerCase().replace(/[‘’ʻʼ`´]/g, "'").replace(/\s+/g, " ").trim();
+const norm = normPosition;
 
 /** Lavozim tanlash. `current` — xodimning bazadagi lavozimi: ro'yxatda bo'lmasa (masalan,
  *  Direktor), u ham variant sifatida ko'rinadi — boshqa maydon tahrirlanganda yo'qolib qolmaydi. */

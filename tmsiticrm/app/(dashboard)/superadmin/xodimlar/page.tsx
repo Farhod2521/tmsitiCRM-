@@ -13,7 +13,7 @@ import { apiFetch } from "@/lib/api";
 import PlannedStatusNote from "@/components/employees/PlannedStatusNote";
 import { isFutureDate, applyStatusResult, type StatusResult } from "@/lib/employeeStatus";
 import EmployeeFilesModal from "@/components/employees/EmployeeFilesModal";
-import PositionPicker from "@/components/employees/PositionPicker";
+import PositionPicker, { normPosition } from "@/components/employees/PositionPicker";
 import ArchiveModal from "@/components/employees/ArchiveModal";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -39,6 +39,16 @@ const ROLE_LABEL: Record<string, string> = {
   bolim_boshligi: "Bo'lim boshlig'i", boshqarma_boshligi: "Boshqarma boshlig'i",
   xodim: "Xodim", kadr: "Kadr vakili", ijro: "Ijro vakili",
 };
+/** Tizimdagi huquqi lavozimidan bilinmasa — alohida ko'rsatiladi: "Kadr vakili" huquqli mutaxassis yoki
+ *  lavozimi "Bo'lim boshlig'i", lekin huquqi oddiy xodimniki. Oddiy mutaxassisda — null. */
+function roleNote(emp: ApiEmp): string | null {
+  const label = ROLE_LABEL[emp.role] || emp.role;
+  const position = normPosition(emp.position);
+  if (position === normPosition(label)) return null;
+  if (emp.role === "xodim" && position !== normPosition(ROLE_LABEL.bolim_boshligi)
+    && position !== normPosition(ROLE_LABEL.boshqarma_boshligi)) return null;
+  return label;
+}
 const ROLE_BADGE: Record<string, "primary" | "warning" | "success" | "gray"> = {
   superadmin: "primary", direktor: "primary", zamdirektor: "primary",
   bolim_boshligi: "primary", boshqarma_boshligi: "primary",
@@ -758,7 +768,7 @@ export default function XodimlarPage() {
           <table className="w-full">
             <thead>
               <tr style={{ borderBottom: "2px solid #F4F9FD" }}>
-                {["#", "Xodim", "Bo'lim", "Telefon", "Parol", "Rol", "Ish joyi", "Holat", "Muddat", "Tabel-buyruq hujjatlari", ""].map(h => (
+                {["#", "Xodim", "Bo'lim", "Telefon", "Parol", "Lavozim", "Ish joyi", "Holat", "Muddat", "Tabel-buyruq hujjatlari", ""].map(h => (
                   <th key={h} className="text-left pb-4 text-xs font-bold uppercase"
                     style={{ color: "#91929E", letterSpacing: "0.05em", paddingRight: 16 }}>
                     {h}
@@ -823,7 +833,10 @@ export default function XodimlarPage() {
                     )}
                   </td>
                   <td className="py-4" style={{ paddingRight: 16 }}>
-                    <Badge label={ROLE_LABEL[emp.role] || emp.role} variant={ROLE_BADGE[emp.role] || "gray"} />
+                    <Badge label={emp.position || ROLE_LABEL[emp.role] || emp.role} variant={ROLE_BADGE[emp.role] || "gray"} />
+                    {roleNote(emp) && (
+                      <p className="text-[11px] font-bold mt-1 whitespace-nowrap" style={{ color: "#7D8592" }}>Huquqi: {roleNote(emp)}</p>
+                    )}
                   </td>
                   <td className="py-4" style={{ paddingRight: 16 }}>
                     <WorkLocationMenu emp={emp} onChanged={handleWorkLocationChange} />
