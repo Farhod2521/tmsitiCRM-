@@ -1,4 +1,6 @@
+import re
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, date
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -10,7 +12,7 @@ from ..schemas import (
     PasswordResetRequestOut, PasswordResetVerifyIn, PasswordResetConfirmIn,
     EmployeeFileIn, EmployeeFileOut,
 )
-from ..auth import get_password_hash, encrypt_password, decrypt_password
+from ..auth import get_password_hash, encrypt_password, decrypt_password, verify_password
 from ..deps import get_current_employee, require_superadmin
 from ..telegram import send_telegram_message_to
 from .. import models, schemas
@@ -263,18 +265,46 @@ def confirm_password_reset(
     return {"ok": True}
 
 
+# Boshlang'ich paroli mos kelmagan (o'zgartirilgan, lekin saqlanmagan) xodimlar — bcrypt sekin,
+# shuning uchun har so'rovda qayta tekshirilmaydi: {(id, hashed_password)}
+_no_initial_password: set[tuple[int, str]] = set()
+
+
+def _initial_password(emp_id: int, phone: str, hashed: str) -> str | None:
+    """seed.py bergan boshlang'ich parol (telefon, "+" belgisiz) hali o'zgarmagan bo'lsa — o'sha.
+    Telefon keyin almashtirilgan bo'lishi mumkin: seed raqami +99890100NNNN (NNNN = id - 1)."""
+    for guess in dict.fromkeys([re.sub(r"\D", "", phone or ""), f"99890100{emp_id - 1:04d}"]):
+        if guess and verify_password(guess, hashed):
+            return guess
+    return None
+
+
 @router.get("/passwords", response_model=List[EmployeePasswordOut])
 def list_passwords(
     db: Session = Depends(get_db),
     _: models.Employee = Depends(require_superadmin),
 ):
     """Xodimlarning joriy (qaytarib olingan) parollari — faqat superadmin uchun.
-    Faqat migratsiyadan keyin yaratilgan/paroli o'zgartirilgan xodimlarda mavjud bo'ladi."""
+    Saqlanmagan bo'lsa, boshlang'ich parol tekshiriladi va topilsa shifrlab saqlab qo'yiladi
+    (birinchi so'rov shu sabab sekinroq). Parol o'zgartirilgan, lekin saqlanmagan bo'lsa — None."""
     emps = db.query(models.Employee).all()
-    return [
-        EmployeePasswordOut(id=e.id, password=decrypt_password(e.enc_password) if e.enc_password else None)
-        for e in emps
-    ]
+    found = {e.id: decrypt_password(e.enc_password) if e.enc_password else None for e in emps}
+    todo = [(e.id, e.phone, e.hashed_password) for e in emps
+            if found[e.id] is None and (e.id, e.hashed_password) not in _no_initial_password]
+    if todo:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            guesses = list(pool.map(lambda x: _initial_password(*x), todo))
+        for (emp_id, _phone, hashed), pwd in zip(todo, guesses):
+            if pwd is None:
+                _no_initial_password.add((emp_id, hashed))
+                continue
+            found[emp_id] = pwd
+            # Shu orada parol almashtirilgan bo'lsa — ustiga yozilmaydi
+            db.query(models.Employee).filter(
+                models.Employee.id == emp_id, models.Employee.hashed_password == hashed,
+            ).update({"enc_password": encrypt_password(pwd)}, synchronize_session=False)
+        db.commit()
+    return [EmployeePasswordOut(id=i, password=p) for i, p in found.items()]
 
 
 @router.get("/{emp_id}", response_model=EmployeeOut)

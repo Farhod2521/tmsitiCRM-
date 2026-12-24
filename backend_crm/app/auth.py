@@ -16,8 +16,19 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 # SECRET_KEY'dan olingan Fernet kaliti — joriy parolni qaytarib olish uchun
 # (login tekshiruvi hamon faqat bcrypt hash orqali amalga oshadi, bu shifr
 # faqat superadmin xodimga parolni ko'rsatib/chop etib berishi uchun ishlatiladi).
-_fernet_key = base64.urlsafe_b64encode(hashlib.sha256(SECRET_KEY.encode()).digest())
-_fernet = Fernet(_fernet_key)
+def _make_fernet(secret: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
+
+
+_fernet = _make_fernet(SECRET_KEY)
+
+# Server avval boshqa SECRET_KEY bilan ishlagan (docker-compose.prod.yml / docker-compose.yml) —
+# o'sha paytda shifrlangan parollar faqat eski kalit bilan ochiladi. Bular faqat parolni ochish uchun,
+# token tekshirishda ishlatilmaydi. Kalit yana almashsa — eskisi OLD_SECRET_KEYS ga (vergul bilan) yoziladi.
+_old_fernets = [_make_fernet(k.strip()) for k in os.getenv(
+    "OLD_SECRET_KEYS",
+    "tmsiti-crm-super-secret-key-2026-production,tmsiti-crm-super-secret-key-2026-keltechnik",
+).split(",") if k.strip() and k.strip() != SECRET_KEY]
 
 
 def verify_password(plain: str, hashed: str) -> bool:
@@ -33,10 +44,12 @@ def encrypt_password(password: str) -> str:
 
 
 def decrypt_password(token: str) -> Optional[str]:
-    try:
-        return _fernet.decrypt(token.encode()).decode()
-    except (InvalidToken, ValueError):
-        return None
+    for f in (_fernet, *_old_fernets):
+        try:
+            return f.decrypt(token.encode()).decode()
+        except (InvalidToken, ValueError):
+            continue
+    return None
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:

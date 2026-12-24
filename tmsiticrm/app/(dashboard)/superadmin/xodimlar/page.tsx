@@ -554,8 +554,9 @@ export default function XodimlarPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   // Xodimlarning joriy (qaytarib olingan) parollari — faqat superadmin ko'radi.
-  // Faqat migratsiyadan keyin yaratilgan/paroli o'zgartirilgan xodimlarda mavjud bo'ladi.
+  // Parol bazada saqlanmagan bo'lsa — null (jadvalda "Saqlanmagan").
   const [passwords,  setPasswords]  = useState<Record<number, string | null>>({});
+  const [passwordState, setPasswordState] = useState<"loading" | "ready" | "error">("loading");
   // Rasmlar alohida, asosiy ro'yxatdan keyin (bosqichma-bosqich) yuklanadi —
   // aks holda har bir so'rovda barcha selfi-rasmlar og'irlik qilib sahifani sekinlashtiradi.
   const [photos, setPhotos] = useState<Record<number, string>>({});
@@ -577,15 +578,13 @@ export default function XodimlarPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [e, d, p] = await Promise.all([
+      const [e, d] = await Promise.all([
         apiFetch<ApiEmp[]>("/employees/"),
         apiFetch<ApiDept[]>("/departments/"),
-        apiFetch<{ id: number; password: string | null }[]>("/employees/passwords").catch(() => []),
       ]);
       loadPhotos(e);
       setEmployees(e);
       setDepts(d);
-      setPasswords(Object.fromEntries(p.map(x => [x.id, x.password])));
     } catch (err) {
       console.error(err);
     } finally {
@@ -594,6 +593,16 @@ export default function XodimlarPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // Alohida yuklanadi: birinchi so'rov sekin bo'lishi mumkin, jadval uni kutib turmasin
+  useEffect(() => {
+    apiFetch<{ id: number; password: string | null }[]>("/employees/passwords")
+      .then(p => {
+        setPasswords(prev => ({ ...Object.fromEntries(p.map(x => [x.id, x.password])), ...prev }));
+        setPasswordState("ready");
+      })
+      .catch(() => setPasswordState("error"));
+  }, []);
 
   async function handleDelete(id: number) {
     setDeletingId(id);
@@ -689,7 +698,7 @@ export default function XodimlarPage() {
             }),
             new Paragraph({
               children: [new TextRun({
-                text: "Eslatma: parollar bir tomonlama shifrlanadi — faqat shu seansda superadmin tomonidan yangi o'rnatilgan parollar ko'rsatiladi, boshqalari uchun \"—\" chiqadi.",
+                text: "Eslatma: paroli tizimda saqlanmagan xodimlar uchun \"—\" chiqadi.",
                 italics: true, size: 16, color: "AA6600",
               })],
               spacing: { after: 260 },
@@ -828,7 +837,7 @@ export default function XodimlarPage() {
                       </span>
                     ) : (
                       <span className="flex items-center gap-1 text-xs" style={{ color: "#91929E" }}>
-                        <KeyRound size={11} /> ••••••••
+                        <KeyRound size={11} /> {passwordState === "loading" ? "Yuklanmoqda..." : passwordState === "error" ? "Yuklanmadi" : "Saqlanmagan"}
                       </span>
                     )}
                   </td>
