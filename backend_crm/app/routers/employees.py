@@ -333,6 +333,11 @@ def update_employee(
         update_data["hashed_password"] = get_password_hash(plain)
         update_data["enc_password"] = encrypt_password(plain)
 
+    # Lavozim o'zgarsa — ish staji jadvalidagi nusxasi ham yangilanadi (qolgan joylar emp.position'dan o'qiydi)
+    if update_data.get("position") and update_data["position"] != emp.position:
+        db.query(models.WorkExperience).filter(models.WorkExperience.employee_id == emp.id).update(
+            {"position": update_data["position"]}, synchronize_session=False)
+
     for key, value in update_data.items():
         setattr(emp, key, value)
 

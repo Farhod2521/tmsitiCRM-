@@ -13,6 +13,7 @@ import { apiFetch } from "@/lib/api";
 import PlannedStatusNote from "@/components/employees/PlannedStatusNote";
 import { isFutureDate, applyStatusResult, type StatusResult } from "@/lib/employeeStatus";
 import EmployeeFilesModal from "@/components/employees/EmployeeFilesModal";
+import PositionPicker from "@/components/employees/PositionPicker";
 import ArchiveModal from "@/components/employees/ArchiveModal";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -288,6 +289,10 @@ function EmpFormModal({ emp, depts, onClose, onSaved }: {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!form.position.trim()) {
+      setError("Lavozimni tanlang");
+      return;
+    }
     if (!isEdit && !form.password) {
       setError("Yangi xodim uchun parol kiritish shart");
       return;
@@ -357,12 +362,7 @@ function EmpFormModal({ emp, depts, onClose, onSaved }: {
               style={{ background: "#F4F9FD", borderRadius: 12, border: "1.5px solid #EEF2FF", color: "#0A1629" }} />
           </div>
 
-          <div>
-            <label className="text-xs font-bold mb-2 block" style={{ color: "#91929E" }}>Lavozimi *</label>
-            <input required value={form.position} onChange={e => setF("position", e.target.value)}
-              className="w-full px-4 py-3 text-sm font-bold outline-none"
-              style={{ background: "#F4F9FD", borderRadius: 12, border: "1.5px solid #EEF2FF", color: "#0A1629" }} />
-          </div>
+          <PositionPicker value={form.position} current={emp?.position ?? ""} onChange={v => setF("position", v)} />
 
           <div>
             <label className="text-xs font-bold mb-2 block" style={{ color: "#91929E" }}>Bo'lim</label>
