@@ -103,10 +103,10 @@ def _draw_page(blocks: List[Block], page: int, pages: int, period: str,
             d.line([PAD + 6, ry, W - PAD, ry], fill=LINE, width=2)
             cy = ry + ROW_H / 2
             d.text((PAD + 42, cy), str(n), font=_font(23, "SemiBold"), fill=GRAY, anchor="mm")
-            f, txt = _one_line(d, full_name, W - 2 * PAD - 100, 27, "SemiBold", 21)
+            f, txt = _one_line(d, full_name, W - 2 * PAD - 100, 31, "SemiBold", 22)
             d.text((PAD + 82, cy - 14), txt, font=f, fill=NAVY, anchor="lm")
-            f, txt = _one_line(d, position or "—", W - 2 * PAD - 100, 21, "Regular", 19)
-            d.text((PAD + 82, cy + 18), txt, font=f, fill=GRAY, anchor="lm")
+            f, txt = _one_line(d, position or "—", W - 2 * PAD - 100, 22, "Regular", 19)
+            d.text((PAD + 82, cy + 19), txt, font=f, fill=GRAY, anchor="lm")
             ry += ROW_H
         y += h + GAP
 

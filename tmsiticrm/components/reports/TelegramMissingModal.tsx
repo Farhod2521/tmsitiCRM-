@@ -38,11 +38,11 @@ export default function TelegramMissingModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
       style={{ background: "rgba(10,22,41,0.55)", backdropFilter: "blur(3px)" }}
       onClick={sending ? undefined : onClose}>
       <div role="dialog" aria-modal="true" aria-label="Telegram guruhiga yuborish"
-        className="w-full max-w-lg max-h-[92vh] flex flex-col"
+        className="w-full max-w-4xl h-[95vh] flex flex-col"
         style={{ background: "#FFFFFF", borderRadius: 20, boxShadow: "0 20px 60px rgba(10,22,41,0.3)" }}
         onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 flex-shrink-0">
@@ -56,9 +56,9 @@ export default function TelegramMissingModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-5" style={{ background: "#CFE0EE" }}>
+        <div className="flex-1 overflow-y-auto px-2 py-3 sm:px-6 sm:py-5" style={{ background: "#CFE0EE" }}>
           {preview && preview.count > 0 ? (
-            <div className="overflow-hidden" style={{ background: "#FFFFFF", borderRadius: 16, maxWidth: 420, margin: "0 auto" }}>
+            <div className="overflow-hidden" style={{ background: "#FFFFFF", borderRadius: 16, maxWidth: 820, margin: "0 auto" }}>
               <div className="flex flex-col gap-0.5">
                 {preview.images.map((src, i) => (
                   // eslint-disable-next-line @next/next/no-img-element
