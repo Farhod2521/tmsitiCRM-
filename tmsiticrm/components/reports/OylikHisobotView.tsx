@@ -46,7 +46,6 @@ export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = 
   const [dept, setDept] = useState("");
   const [position, setPosition] = useState("");
   const [status, setStatus] = useState("");
-  const [openRow, setOpenRow] = useState<number | null>(null);
   const [reportTarget, setReportTarget] = useState<number | null>(null);
   const [showTable, setShowTable] = useState(false);
   const [showTelegram, setShowTelegram] = useState(false);
@@ -68,7 +67,7 @@ export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = 
   function chMonth(dir: number) {
     let m = month + dir; let y = year;
     if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; }
-    setYear(y); setMonth(m); setOpenRow(null);
+    setYear(y); setMonth(m);
   }
 
   function clearFilters() { setDept(""); setPosition(""); setStatus(""); }
@@ -190,10 +189,8 @@ export default function OylikHisobotView({ topSlot }: { topSlot?: ReactNode } = 
                 <span>Hisobot</span>
               </div>
               {g.shown.map((e, i) => (
-                <SubmissionRow key={e.employee_id} emp={e} index={i + 1} year={year} month={month} isFuture={data.is_future}
-                  open={openRow === e.employee_id}
-                  onToggle={() => setOpenRow(openRow === e.employee_id ? null : e.employee_id)}
-                  onFullReport={() => setReportTarget(e.employee_id)} />
+                <SubmissionRow key={e.employee_id} emp={e} index={i + 1} isFuture={data.is_future}
+                  onOpen={() => setReportTarget(e.employee_id)} />
               ))}
             </section>
           ))}

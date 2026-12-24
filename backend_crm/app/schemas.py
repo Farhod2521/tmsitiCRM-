@@ -642,7 +642,6 @@ class SubmissionPeriodOut(BaseModel):
     uploaded_at: Optional[datetime] = None
     ball: Optional[float] = None
     excerpt: Optional[str] = None       # ish tavsifining boshi (oddiy matn)
-    description: Optional[str] = None   # to'liq tavsif (HTML) — faqat bitta xodim so'ralganda
     files: List[WeeklyReportFileOut] = []
 
 class SubmissionEmployeeOut(BaseModel):

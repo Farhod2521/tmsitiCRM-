@@ -48,8 +48,7 @@ def _has_description(desc: Optional[str]) -> bool:
     return bool(_plain(desc)) or "<img" in (desc or "")
 
 
-def _periods(db: Session, emp_ids: List[int], year: int, month: int,
-             full: bool = False) -> Dict[int, List[schemas.SubmissionPeriodOut]]:
+def _periods(db: Session, emp_ids: List[int], year: int, month: int) -> Dict[int, List[schemas.SubmissionPeriodOut]]:
     """Har bir xodim uchun oy davrlari (2026-oktabrdan — bitta: butun oy).
     Fayl tarkibi (base64) bazadan o'qilmaydi — faqat nomlari."""
     W, F = models.WeeklyReport, models.WeeklyReportFile
@@ -82,7 +81,6 @@ def _periods(db: Session, emp_ids: List[int], year: int, month: int,
                 if out.submitted:
                     out.report_id, out.uploaded_at, out.ball = r.id, r.uploaded_at, r.ball
                     out.excerpt = _plain(r.description)[:160] or None
-                    out.description = r.description if full else None
             rows.append(out)
         result[emp_id] = rows
     return result
@@ -205,11 +203,3 @@ def telegram_send(year: int, month: int, db: Session = Depends(get_db),
     if not telegram_send_photos(chat_id, images):
         raise HTTPException(status_code=502, detail="Telegram xabarini yuborib bo'lmadi")
     return {"ok": True, "count": data.missing}
-
-
-@router.get("/{employee_id}", response_model=List[schemas.SubmissionPeriodOut])
-def submission_detail(employee_id: int, year: int, month: int, db: Session = Depends(get_db),
-                      _: models.Employee = Depends(_require_viewer)):
-    """Bitta xodimning shu oydagi hisoboti — to'liq ish tavsifi va fayllar ro'yxati."""
-    _check_period(year, month)
-    return _periods(db, [employee_id], year, month, full=True)[employee_id]
